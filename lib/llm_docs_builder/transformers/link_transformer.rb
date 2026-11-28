@@ -89,7 +89,7 @@ module LlmDocsBuilder
           [ \t]* |
           \ {0,3}\#{1,6}(?:[ \t][^\n]*)? |
           \ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}) |
-          \u0000\d+b\u0000[ \t]*
+          #{CODE_BLOCK_PLACEHOLDER_PATTERN}[ \t]*
         )\r?
       /x
 
