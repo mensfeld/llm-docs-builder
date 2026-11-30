@@ -48,7 +48,7 @@ module LlmDocsBuilder
       COMMENT_PATTERN = /<!--.*?-->/m
 
       # Image alt text; it may hold inline code but never crosses a code block placeholder
-      ALT_TEXT_PATTERN = /(?:[^\]\u0000]|\u0000\d+\u0000)*/
+      ALT_TEXT_PATTERN = /(?:[^\]\u0000]|#{INLINE_CODE_PLACEHOLDER_PATTERN})*/
 
       # Inline image; its destination never crosses a code placeholder
       IMAGE_PATTERN = /!\[#{ALT_TEXT_PATTERN}\]\([^)\u0000]+\)/
