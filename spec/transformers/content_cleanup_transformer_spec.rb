@@ -109,6 +109,13 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
         expect(result).to include('![Diagram](./diagram.png)')
       end
+
+      it 'removes a badge whose alt text holds inline code' do
+        content = '[![Build `status` badge](https://img.shields.io/badge.svg)](https://ci.com)'
+        result = transformer.transform(content, remove_badges: true)
+
+        expect(result).not_to include('![Build')
+      end
     end
 
     context 'with remove_code_examples option' do
