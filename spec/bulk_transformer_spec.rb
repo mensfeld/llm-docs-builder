@@ -103,8 +103,8 @@ RSpec.describe LlmDocsBuilder::BulkTransformer do
       expect(readme_content).to include('https://example.com/docs.md') # .html converted to .md
     end
 
-    it 'resolves relative links from each file directory' do
-      transformer = described_class.new(temp_dir, base_url: 'https://myproject.io')
+    it 'resolves relative links from each file directory with relative_links: file' do
+      transformer = described_class.new(temp_dir, base_url: 'https://myproject.io', relative_links: 'file')
 
       transformer.transform_all
 
@@ -112,11 +112,11 @@ RSpec.describe LlmDocsBuilder::BulkTransformer do
       expect(endpoints_content).to include('[getting started guide](https://myproject.io/guides/getting-started.md)')
     end
 
-    it 'resolves relative links from base_url with relative_links: base_url' do
+    it 'resolves relative links from base_url by default' do
       FileUtils.mkdir_p(File.join(temp_dir, 'Getting-Started'))
       File.write(File.join(temp_dir, 'Getting-Started', 'index.md'), "# Start\n\n[Setup](Kafka-Setup) [q](?tab=2)\n")
 
-      transformer = described_class.new(temp_dir, base_url: 'https://myproject.io/docs', relative_links: 'base_url')
+      transformer = described_class.new(temp_dir, base_url: 'https://myproject.io/docs')
 
       transformer.transform_all
 

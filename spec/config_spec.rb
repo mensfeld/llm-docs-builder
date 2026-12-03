@@ -92,25 +92,25 @@ RSpec.describe LlmDocsBuilder::Config do
       expect(merged[:docs]).to be_nil
     end
 
-    it 'defaults relative_links to file' do
-      expect(described_class.new.merge_with_options({})[:relative_links]).to eq('file')
+    it 'defaults relative_links to base_url' do
+      expect(described_class.new.merge_with_options({})[:relative_links]).to eq('base_url')
     end
 
     it 'reads relative_links from the config file' do
       config_file = Tempfile.new(['config', '.yml'])
-      config_file.write(YAML.dump({ 'relative_links' => 'base_url' }))
+      config_file.write(YAML.dump({ 'relative_links' => 'file' }))
       config_file.close
 
       merged = described_class.new(config_file.path).merge_with_options({})
 
-      expect(merged[:relative_links]).to eq('base_url')
+      expect(merged[:relative_links]).to eq('file')
 
       config_file.unlink
     end
 
     it 'rejects an unknown relative_links value' do
       expect { described_class.new.merge_with_options({ relative_links: 'root' }) }
-        .to raise_error(LlmDocsBuilder::Errors::GenerationError, 'Invalid relative_links: root (use file or base_url)')
+        .to raise_error(LlmDocsBuilder::Errors::GenerationError, 'Invalid relative_links: root (use base_url or file)')
     end
   end
 

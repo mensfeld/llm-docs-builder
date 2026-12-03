@@ -29,6 +29,8 @@ module LlmDocsBuilder
     # @param options [Hash] transformation options
     # @option options [String] :base_url base URL for expanding relative links
     # @option options [Boolean] :convert_urls convert HTML URLs to markdown format
+    # @option options [String] :relative_links `'base_url'` (default) resolves relative links from
+    #   `base_url`, `'file'` from each file's directory
     # @option options [String] :suffix suffix for transformed files (default: '.llm')
     # @option options [Array<String>] :excludes glob patterns for files to exclude
     # @option options [Boolean] :include_hidden include files in hidden directories
@@ -84,14 +86,20 @@ module LlmDocsBuilder
 
     # Applies markdown transformations to a single file
     #
-    # Creates MarkdownTransformer instance and delegates transformation. Passes the file's
-    # path relative to the docs directory so relative links resolve from its own location.
+    # Creates MarkdownTransformer instance and delegates transformation. With `relative_links: 'file'`
+    # it passes the file's path relative to the docs directory so relative links resolve from its own
+    # location; otherwise they resolve from `base_url`.
     #
     # @param file_path [String] path to markdown file
     # @return [String] transformed content
     def transform_file(file_path)
-      source_path = Pathname.new(file_path).relative_path_from(Pathname.new(docs_path)).to_s
-      transformer = MarkdownTransformer.new(file_path, options.merge(source_path: source_path))
+      file_options = options
+      if options[:relative_links].to_s == 'file'
+        source_path = Pathname.new(file_path).relative_path_from(Pathname.new(docs_path)).to_s
+        file_options = options.merge(source_path: source_path)
+      end
+
+      transformer = MarkdownTransformer.new(file_path, file_options)
       transformer.transform
     end
 

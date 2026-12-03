@@ -18,8 +18,6 @@ module LlmDocsBuilder
       # @option options [String] :base_url base URL for expanding relative links
       # @option options [String] :source_path path of the transformed file relative to the
       #   docs root, used to resolve relative links against the file's own directory
-      # @option options [String] :relative_links `'file'` (default) resolves relative links from the
-      #   file's directory, `'base_url'` resolves them from `base_url`
       # @option options [Boolean] :convert_urls convert HTML URLs to markdown format
       # @return [String] transformed content
       # @note Code (fenced and indented code blocks, inline code spans) is left unchanged
@@ -33,7 +31,6 @@ module LlmDocsBuilder
       # @param options [Hash] transformation options
       # @option options [String] :base_url base URL for expanding relative links
       # @option options [String] :source_path path of the transformed file relative to the docs root
-      # @option options [String] :relative_links `'file'` (default) or `'base_url'`
       # @option options [Boolean] :convert_urls convert HTML URLs to markdown format
       # @option options [Boolean] :simplify_links shorten verbose link text
       # @return [String] transformed content, still with placeholders
@@ -41,9 +38,8 @@ module LlmDocsBuilder
       def transform_outside_code(text, options = {})
         result = text
         if options[:base_url]
-          source_path = options[:relative_links].to_s == 'base_url' ? nil : options[:source_path]
           result = expand_relative_links(
-            result, options[:base_url], source_path, convert_urls: options[:convert_urls]
+            result, options[:base_url], options[:source_path], convert_urls: options[:convert_urls]
           )
         end
         result = convert_html_urls(result, convert_definitions: !options[:base_url]) if options[:convert_urls]

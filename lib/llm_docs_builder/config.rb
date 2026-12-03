@@ -61,7 +61,7 @@ module LlmDocsBuilder
     # @option options [String] :output output file path
     # @option options [Boolean] :convert_urls convert HTML URLs to markdown format
     # @option options [String] :relative_links where `base_url` expansion resolves relative links from:
-    #   `'file'` (the file's directory, default) or `'base_url'`
+    #   `'base_url'` (default) or `'file'` (the file's directory)
     # @option options [Boolean] :remove_comments remove HTML comments
     # @option options [Boolean] :normalize_whitespace normalize whitespace
     # @option options [Boolean] :remove_badges remove badge images
@@ -229,19 +229,19 @@ module LlmDocsBuilder
     private
 
     # Accepted values of the relative_links option
-    RELATIVE_LINKS = %w[file base_url].freeze
+    RELATIVE_LINKS = %w[base_url file].freeze
     private_constant :RELATIVE_LINKS
 
     # Validate the relative_links option
     #
     # @param value [String, Symbol, nil] configured value
-    # @return [String] `'file'` or `'base_url'`
+    # @return [String] `'base_url'` or `'file'`
     # @raise [Errors::GenerationError] for any other value
     def relative_links_option(value)
-      value = (value || 'file').to_s
+      value = (value || 'base_url').to_s
       return value if RELATIVE_LINKS.include?(value)
 
-      raise Errors::GenerationError, "Invalid relative_links: #{value} (use file or base_url)"
+      raise Errors::GenerationError, "Invalid relative_links: #{value} (use base_url or file)"
     end
 
     # Find config file in current directory

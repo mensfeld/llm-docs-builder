@@ -124,6 +124,7 @@ RSpec.describe 'bulk-transform command' do
     File.write(config_file, <<~YAML)
       docs: #{docs_dir}
       base_url: https://myproject.io/docs/
+      relative_links: file
     YAML
 
     _, _stderr, status = run_cli('bulk-transform', '--config', config_file)
@@ -155,6 +156,7 @@ RSpec.describe 'bulk-transform command' do
     File.write(config_file, <<~YAML)
       docs: #{docs_dir}
       base_url: https://myproject.io/docs/
+      relative_links: file
     YAML
 
     _, _stderr, status = run_cli('bulk-transform', '--config', config_file)
@@ -189,6 +191,7 @@ RSpec.describe 'bulk-transform command' do
     File.write(config_file, <<~YAML)
       docs: #{docs_dir}
       base_url: https://myproject.io/docs/
+      relative_links: file
     YAML
 
     _, _stderr, status = run_cli('bulk-transform', '--config', config_file)
@@ -229,6 +232,7 @@ RSpec.describe 'bulk-transform command' do
     File.write(config_file, <<~YAML)
       docs: #{docs_dir}
       base_url: https://myproject.io/docs/
+      relative_links: file
     YAML
 
     _, _stderr, status = run_cli('bulk-transform', '--config', config_file)
@@ -271,6 +275,7 @@ RSpec.describe 'bulk-transform command' do
     File.write(config_file, <<~YAML)
       docs: #{docs_dir}
       base_url: https://myproject.io/docs/
+      relative_links: file
     YAML
 
     _, _stderr, status = run_cli('bulk-transform', '--config', config_file)
@@ -309,6 +314,7 @@ RSpec.describe 'bulk-transform command' do
     File.write(config_file, <<~YAML)
       docs: #{docs_dir}
       base_url: https://myproject.io/docs/
+      relative_links: file
     YAML
 
     _, _stderr, status = run_cli('bulk-transform', '--config', config_file)
@@ -410,6 +416,7 @@ RSpec.describe 'bulk-transform command' do
     File.write(config_file, <<~YAML)
       docs: #{docs_dir}
       base_url: https://myproject.io/docs/
+      relative_links: file
     YAML
 
     _, _stderr, status = run_cli('bulk-transform', '--config', config_file)
