@@ -166,14 +166,17 @@ excludes:
 include_hidden: false             # Include files in hidden directories (e.g. .github/)
 ```
 
+**Output file (`output`):** the `llms.txt` path that `generate` writes. `transform` does not use it: it prints to stdout, or writes the file given with `-o`.
+
 **File selection (`generate` and `bulk-transform`):** both commands pick the same `.md` files under `docs`.
 - `excludes` patterns match the path relative to `docs` (`private/a.md`) or the path starting with the `docs` value as written (`./docs/private/a.md`); a trailing `/**` matches files at any depth.
 - Hidden directories (names starting with `.`, e.g. `.github/`) are skipped by default. Set `include_hidden: true` to include their files. Hidden files (e.g. `.notes.md`) are always skipped.
 
 **Link expansion (`base_url`):** relative links become absolute URLs.
 - Inline links, images (also linked images, `[![alt](a.png)](../intro.md)`) and reference-style definitions (`[a]: ../intro.md`) are expanded. `<path with spaces>` destinations are resolved and their spaces encoded as `%20`.
-- `bulk-transform` resolves links from each file's directory under `docs`. Single-file `transform` (and `LlmDocsBuilder.transform_markdown`) resolves them from `base_url`: with `base_url: https://myproject.io/docs`, `../intro.md` becomes `https://myproject.io/intro.md`.
-- Links starting with `/` resolve from `base_url`. In `bulk-transform`, a query-only link (`[q](?tab=2)`) resolves to the current page (`.../page.md?tab=2`).
+- Relative links resolve from `base_url` (`relative_links: base_url`, the default): with `base_url: https://myproject.io/docs`, `../intro.md` becomes `https://myproject.io/intro.md`, and `[Setup](Kafka-Setup)` in `Getting-Started/index.md` becomes `https://myproject.io/docs/Kafka-Setup`. This fits sites that keep each page in its own directory (`<Page>/index.md`) with links written relative to the docs root.
+- `relative_links: file` makes `bulk-transform` resolve links from each file's directory under `docs` instead, like a browser on a file tree: `./setup.md` in `guides/intro.md` becomes `<base_url>/guides/setup.md`, and a query-only link (`[q](?tab=2)`) resolves to the current page (`.../page.md?tab=2`). Single-file `transform` always resolves from `base_url`.
+- Links starting with `/` resolve from `base_url`.
 - Left unchanged: links in fenced code, indented code and inline code; anchors (`#x`); protocol-relative URLs (`//cdn.io/a.md`); URLs with any scheme, in any case (`HTTPS:`, `sftp:`, `urn:`, `mailto:`); HTML `<a href>` and `<img src>`.
 
 ## CLI Commands
@@ -422,8 +425,8 @@ All compression features can be used individually for fine-grained control:
 - `remove_images: true` - Remove all image syntax
 - `remove_code_examples: true` - Remove fenced code blocks, indented code, and inline code
 - `remove_blockquotes: true` - Remove blockquote formatting (preserves content)
-- `remove_duplicates: true` - Remove duplicate paragraphs using fuzzy matching
-- `remove_stopwords: true` - Remove common stopwords from prose (preserves code blocks)
+- `remove_duplicates: true` - Remove paragraphs that repeat an earlier one after whitespace and case normalization (paragraphs with code are kept)
+- `remove_stopwords: true` - Remove common stopwords from prose (preserves code blocks, inline code and bare URLs)
 
 `remove_comments`, `remove_badges`, `remove_images` and `remove_blockquotes` leave code (fenced, indented and inline) unchanged.
 

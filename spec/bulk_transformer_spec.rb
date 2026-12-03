@@ -103,13 +103,26 @@ RSpec.describe LlmDocsBuilder::BulkTransformer do
       expect(readme_content).to include('https://example.com/docs.md') # .html converted to .md
     end
 
-    it 'resolves relative links from each file directory' do
-      transformer = described_class.new(temp_dir, base_url: 'https://myproject.io')
+    it 'resolves relative links from each file directory with relative_links: file' do
+      transformer = described_class.new(temp_dir, base_url: 'https://myproject.io', relative_links: 'file')
 
       transformer.transform_all
 
       endpoints_content = File.read(File.join(temp_dir, 'docs', 'api', 'endpoints.llm.md'))
       expect(endpoints_content).to include('[getting started guide](https://myproject.io/guides/getting-started.md)')
+    end
+
+    it 'resolves relative links from base_url by default' do
+      FileUtils.mkdir_p(File.join(temp_dir, 'Getting-Started'))
+      File.write(File.join(temp_dir, 'Getting-Started', 'index.md'), "# Start\n\n[Setup](Kafka-Setup) [q](?tab=2)\n")
+
+      transformer = described_class.new(temp_dir, base_url: 'https://myproject.io/docs')
+
+      transformer.transform_all
+
+      content = File.read(File.join(temp_dir, 'Getting-Started', 'index.llm.md'))
+      expect(content).to include('[Setup](https://myproject.io/docs/Kafka-Setup)')
+      expect(content).to include('[q](https://myproject.io/docs/?tab=2)')
     end
 
     it 'respects exclusion patterns' do

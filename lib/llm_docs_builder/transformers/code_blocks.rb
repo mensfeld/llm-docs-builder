@@ -24,6 +24,12 @@ module LlmDocsBuilder
       # Placeholder that stands in for a protected code fragment; a code block's ends with `b`
       CODE_PLACEHOLDER_PATTERN = /\u0000(\d+)b?\u0000/
 
+      # Placeholder standing in for a protected code block, the one carrying the `b` marker
+      CODE_BLOCK_PLACEHOLDER_PATTERN = /\u0000\d+b\u0000/
+
+      # Placeholder standing in for protected inline code, the one without a marker
+      INLINE_CODE_PLACEHOLDER_PATTERN = /\u0000\d+\u0000/
+
       # Inline code span: a backtick run closed by a run of the same length, within one paragraph
       INLINE_CODE_PATTERN = /(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*\n)[^\u0000])+?(?<!`)\1(?!`)/m
 
@@ -39,7 +45,8 @@ module LlmDocsBuilder
       # End of an HTML comment
       COMMENT_END_PATTERN = /-->/
 
-      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_ITEM_PATTERN, :ATX_HEADING_PATTERN, :CODE_PLACEHOLDER_PATTERN,
+      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_ITEM_PATTERN, :ATX_HEADING_PATTERN,
+        :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
         :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_PATTERN
 
       private
