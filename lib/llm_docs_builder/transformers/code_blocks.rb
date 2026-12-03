@@ -10,19 +10,19 @@ module LlmDocsBuilder
     # @api private
     module CodeBlocks
       # Opening line of a fenced code block
-      FENCE_OPENING = /\A[ \t]*(`{3,}|~{3,})/
+      FENCE_OPENING_PATTERN = /\A[ \t]*(`{3,}|~{3,})/
 
       # Blockquote markers at the start of a line
-      BLOCKQUOTE_PREFIX = /\A(?: {0,3}> ?)*/
+      BLOCKQUOTE_PREFIX_PATTERN = /\A(?: {0,3}> ?)*/
 
       # Line that starts a list item
-      LIST_ITEM = /\A {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|\s*\z)/
+      LIST_ITEM_PATTERN = /\A {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|\s*\z)/
 
       # ATX heading line
       ATX_HEADING_PATTERN = /\A\#{1,6}(?:[ \t]|\s*\z)/
 
       # Placeholder that stands in for a protected code fragment; a code block's ends with `b`
-      CODE_PLACEHOLDER = /\u0000(\d+)b?\u0000/
+      CODE_PLACEHOLDER_PATTERN = /\u0000(\d+)b?\u0000/
 
       # Placeholder standing in for a protected code block, the one carrying the `b` marker
       CODE_BLOCK_PLACEHOLDER_PATTERN = /\u0000\d+b\u0000/
@@ -31,7 +31,7 @@ module LlmDocsBuilder
       INLINE_CODE_PLACEHOLDER_PATTERN = /\u0000\d+\u0000/
 
       # Inline code span: a backtick run closed by a run of the same length, within one paragraph
-      INLINE_CODE = /(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*\n)[^\u0000])+?(?<!`)\1(?!`)/m
+      INLINE_CODE_PATTERN = /(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*\n)[^\u0000])+?(?<!`)\1(?!`)/m
 
       # Start of an HTML comment or of an inline code span
       COMMENT_OR_BACKTICK_PATTERN = /<!--|`/
@@ -45,9 +45,9 @@ module LlmDocsBuilder
       # End of an HTML comment
       COMMENT_END_PATTERN = /-->/
 
-      private_constant :FENCE_OPENING, :BLOCKQUOTE_PREFIX, :LIST_ITEM, :ATX_HEADING_PATTERN, :CODE_PLACEHOLDER,
-        :CODE_BLOCK_PLACEHOLDER_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN, :INLINE_CODE,
-        :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_PATTERN
+      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_ITEM_PATTERN, :ATX_HEADING_PATTERN,
+        :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
+        :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_PATTERN
 
       private
 
@@ -73,10 +73,10 @@ module LlmDocsBuilder
         text = if comments_first
                  replace_inline_code_outside_comments(text) { |span| protect.call(span) }
                else
-                 text.gsub(INLINE_CODE) { protect.call(::Regexp.last_match(0)) }
+                 text.gsub(INLINE_CODE_PATTERN) { protect.call(::Regexp.last_match(0)) }
                end
 
-        yield(text).gsub(CODE_PLACEHOLDER) { codes[::Regexp.last_match(1).to_i] }
+        yield(text).gsub(CODE_PLACEHOLDER_PATTERN) { codes[::Regexp.last_match(1).to_i] }
       end
 
       # Replace inline code spans that do not start inside an HTML comment
@@ -97,7 +97,7 @@ module LlmDocsBuilder
         while scanner.skip_until(start_pattern)
           if text.getbyte(scanner.pos - 1) == BACKTICK_BYTE
             start = scanner.pos -= 1
-            length = scanner.skip(INLINE_CODE)
+            length = scanner.skip(INLINE_CODE_PATTERN)
             next scanner.pos += 1 unless length
 
             out << text.byteslice(copied, start - copied) << yield(text.byteslice(start, length))
@@ -129,7 +129,7 @@ module LlmDocsBuilder
         prev_blank = true
 
         content.each_line do |line|
-          quote = line.start_with?('>', ' ') ? line[BLOCKQUOTE_PREFIX] : ''
+          quote = line.start_with?('>', ' ') ? line[BLOCKQUOTE_PREFIX_PATTERN] : ''
           body = quote.empty? ? line : line.delete_prefix(quote)
           prev_blank ||= quote.count('>') > depth
           depth = quote.count('>')
@@ -168,7 +168,7 @@ module LlmDocsBuilder
       # @param line [String] markdown line
       # @return [String, nil] the opening fence, or nil when the line does not open a block
       def fence_opening(line)
-        opening = line.match(FENCE_OPENING)
+        opening = line.match(FENCE_OPENING_PATTERN)
         return unless opening
         return if opening[1].start_with?('`') && opening.post_match.include?('`')
 
@@ -202,7 +202,7 @@ module LlmDocsBuilder
       # @param prev_blank [Boolean] whether the previous line was blank
       # @return [Boolean] true when the list continues after this line
       def in_list_after?(line, in_list, prev_blank)
-        return true if line.match?(LIST_ITEM)
+        return true if line.match?(LIST_ITEM_PATTERN)
         return in_list if !in_list || line.strip.empty? || line.match?(/\A[ \t]/)
         return in_list unless prev_blank || line.match?(ATX_HEADING_PATTERN) || fence_opening(line)
 

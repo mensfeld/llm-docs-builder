@@ -2,7 +2,7 @@
 
 RSpec.describe LlmDocsBuilder::Transformers::CodeBlocks do
   # The placeholder patterns are private constants, fetched here without loosening their visibility
-  let(:code_placeholder) { described_class.const_get(:CODE_PLACEHOLDER) }
+  let(:code_placeholder) { described_class.const_get(:CODE_PLACEHOLDER_PATTERN) }
   let(:block_placeholder) { described_class.const_get(:CODE_BLOCK_PLACEHOLDER_PATTERN) }
   let(:inline_placeholder) { described_class.const_get(:INLINE_CODE_PLACEHOLDER_PATTERN) }
 
