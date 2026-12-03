@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.1.1 (Unreleased)
+- [Enhancement] **`relative_links: base_url` Option** - `bulk-transform` can resolve relative links from `base_url` instead of each file's directory, for sites that keep each page in `<Page>/index.md` with links written relative to the docs root (the behavior before 1.1.0). The default, `relative_links: file`, is unchanged. Any other value fails with `Invalid relative_links: <value>`.
 - [Fix] **`transform` No Longer Overwrites the Generated `llms.txt`** - `transform` writes a file only when `-o/--output` is given, and prints to stdout otherwise. Before, it wrote to the config's `output` (the `generate` target, e.g. `public/llms.txt`), and `-o llms.txt` printed to stdout instead of writing the file.
   - If you relied on the config's `output` for `transform`, pass `-o` instead.
 - [Fix] **Compression Options Keep Code Unchanged** - `remove_duplicates` and `remove_stopwords` no longer edit fenced code, indented code or inline code.

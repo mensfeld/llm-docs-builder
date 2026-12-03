@@ -60,6 +60,8 @@ module LlmDocsBuilder
     # @option options [String] :body additional body content
     # @option options [String] :output output file path
     # @option options [Boolean] :convert_urls convert HTML URLs to markdown format
+    # @option options [String] :relative_links where `base_url` expansion resolves relative links from:
+    #   `'file'` (the file's directory, default) or `'base_url'`
     # @option options [Boolean] :remove_comments remove HTML comments
     # @option options [Boolean] :normalize_whitespace normalize whitespace
     # @option options [Boolean] :remove_badges remove badge images
@@ -106,6 +108,7 @@ module LlmDocsBuilder
                       else
                         self['convert_urls'] || false
                       end,
+        relative_links: relative_links_option(options[:relative_links] || self['relative_links']),
         remove_comments: if options.key?(:remove_comments)
                            options[:remove_comments]
                          elsif !self['remove_comments'].nil?
@@ -224,6 +227,22 @@ module LlmDocsBuilder
     end
 
     private
+
+    # Accepted values of the relative_links option
+    RELATIVE_LINKS = %w[file base_url].freeze
+    private_constant :RELATIVE_LINKS
+
+    # Validate the relative_links option
+    #
+    # @param value [String, Symbol, nil] configured value
+    # @return [String] `'file'` or `'base_url'`
+    # @raise [Errors::GenerationError] for any other value
+    def relative_links_option(value)
+      value = (value || 'file').to_s
+      return value if RELATIVE_LINKS.include?(value)
+
+      raise Errors::GenerationError, "Invalid relative_links: #{value} (use file or base_url)"
+    end
 
     # Find config file in current directory
     #

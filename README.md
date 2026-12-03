@@ -176,6 +176,7 @@ include_hidden: false             # Include files in hidden directories (e.g. .g
 - Inline links, images (also linked images, `[![alt](a.png)](../intro.md)`) and reference-style definitions (`[a]: ../intro.md`) are expanded. `<path with spaces>` destinations are resolved and their spaces encoded as `%20`.
 - `bulk-transform` resolves links from each file's directory under `docs`. Single-file `transform` (and `LlmDocsBuilder.transform_markdown`) resolves them from `base_url`: with `base_url: https://myproject.io/docs`, `../intro.md` becomes `https://myproject.io/intro.md`.
 - Links starting with `/` resolve from `base_url`. In `bulk-transform`, a query-only link (`[q](?tab=2)`) resolves to the current page (`.../page.md?tab=2`).
+- `relative_links: base_url` makes `bulk-transform` resolve every relative link from `base_url`, as single-file `transform` does. Use it when each page lives in its own directory (`<Page>/index.md`) but its links are written relative to the docs root: `[Setup](Kafka-Setup)` in `Getting-Started/index.md` becomes `<base_url>/Kafka-Setup`, not `<base_url>/Getting-Started/Kafka-Setup`. The default is `relative_links: file`.
 - Left unchanged: links in fenced code, indented code and inline code; anchors (`#x`); protocol-relative URLs (`//cdn.io/a.md`); URLs with any scheme, in any case (`HTTPS:`, `sftp:`, `urn:`, `mailto:`); HTML `<a href>` and `<img src>`.
 
 ## CLI Commands
