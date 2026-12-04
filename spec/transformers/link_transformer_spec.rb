@@ -709,6 +709,13 @@ RSpec.describe LlmDocsBuilder::Transformers::LinkTransformer do
         )
       end
 
+      it 'converts .html URLs followed by a run of punctuation' do
+        content = "(see https://x.io/a.html.) Wait https://x.io/b.html...\nOr [https://x.io/c.html:]"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq("(see https://x.io/a.md.) Wait https://x.io/b.md...\nOr [https://x.io/c.md:]")
+      end
+
       it 'leaves URLs that only start with .html unchanged' do
         content = 'See https://x.io/a.html5 https://x.io/b.htmlx https://x.io/c.html.bak https://x.io/d.html,x'
         result = transformer.transform(content, convert_urls: true)
