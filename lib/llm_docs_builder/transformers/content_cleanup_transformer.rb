@@ -44,9 +44,6 @@ module LlmDocsBuilder
       # Code block lines inside a blockquote start with this marker
       QUOTED_CODE_MARKER_PATTERN = /^> ?/
 
-      # HTML comment
-      COMMENT_PATTERN = /<!--.*?-->/m
-
       # Image alt text; it may hold inline code but never crosses a code block placeholder
       ALT_TEXT_PATTERN = /(?:[^\]\u0000]|#{INLINE_CODE_PLACEHOLDER_PATTERN})*/
 
@@ -71,7 +68,7 @@ module LlmDocsBuilder
         remove_blockquotes: /^>/
       }.freeze
 
-      private_constant :QUOTED_CODE_MARKER_PATTERN, :COMMENT_PATTERN, :ALT_TEXT_PATTERN, :IMAGE_PATTERN,
+      private_constant :QUOTED_CODE_MARKER_PATTERN, :ALT_TEXT_PATTERN, :IMAGE_PATTERN,
         :REFERENCE_IMAGE_PATTERN, :BADGE_PATTERN, :LINKED_BADGE_PATTERN, :REMOVABLE_PATTERNS
 
       # Run removals on content outside code
@@ -118,10 +115,10 @@ module LlmDocsBuilder
 
       # Remove HTML comments
       #
-      # @param content [String] markdown content
+      # @param content [String] markdown content with inline code outside comments replaced by placeholders
       # @return [String] content without comments
       def remove_comments(content)
-        content.gsub(COMMENT_PATTERN, '')
+        replace_inline_code_and_comments(content) { |fragment| fragment.start_with?('`') ? fragment : '' }
       end
 
       # Remove badge images

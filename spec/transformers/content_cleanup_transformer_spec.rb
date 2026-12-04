@@ -485,6 +485,59 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq(content)
       end
 
+      it 'scans unclosed inline comments before a blank line in linear time' do
+        lines = Array.new(20_000) { |i| "line #{i} <!-- open\n" }.join
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+        result = transformer.transform("#{lines}\n<!-- c -->\n", remove_comments: true)
+
+        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
+        expect(result).to eq("#{lines}\n\n")
+      end
+
+      it 'does not end an unclosed inline comment after a blank line' do
+        content = "x <!-- open\n\nlater <!-- real --> end\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("x <!-- open\n\nlater  end\n")
+      end
+
+      it 'keeps inline code after an unclosed inline comment and a blank line' do
+        content = "x <!-- open\n\nSee `<!-- in code -->` here.\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'removes inline code after an unclosed inline comment before code examples' do
+        content = "x <!-- open\n\nSee `<!-- in code -->` here.\n"
+
+        result = transformer.transform(content, remove_comments: true, remove_code_examples: true)
+
+        expect(result).to eq("x <!-- open\n\nSee  here.\n")
+      end
+
+      it 'ends an inline comment on a later line of its paragraph' do
+        result = transformer.transform("x <!-- a\nb --> c\n", remove_comments: true)
+
+        expect(result).to eq("x  c\n")
+      end
+
+      {
+        'at the start of a line' => ["<!-- a\n\nb -->\nc\n", "\nc\n"],
+        'after an unclosed inline comment' => ["x <!-- a\n<!-- b\n\nc -->\nd\n", "x <!-- a\n\nd\n"],
+        'in a list item' => ["- <!-- a\n\n  b -->\n- c\n", "- \n- c\n"],
+        'in a blockquote' => ["> <!-- a\n\n> b -->\nc\n", "> \nc\n"]
+      }.each do |name, (content, expected)|
+        it "removes a block comment #{name} across a blank line" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(expected)
+        end
+      end
+
       it 'removes a comment after an escaped backtick' do
         result = transformer.transform("\\`<!-- a --> `b`\n", remove_comments: true)
 

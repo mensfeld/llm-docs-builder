@@ -1,5 +1,8 @@
 # Changelog
 
+## [Unreleased]
+- [Fix] **`remove_comments` Keeps an Unclosed Inline `<!--` as Text** - A `<!--` inside a paragraph with no `-->` before the next blank line is text, as in CommonMark. Before, a `-->` in a later paragraph closed it, so the text in between was removed, including part of a later inline code span such as `` `<!-- note -->` ``. A comment that starts its own line still runs across blank lines up to its `-->`.
+
 ## 1.1.1 (2026-12-03)
 - [Fix] **`bulk-transform` Resolves Relative Links From `base_url` Again** - 1.1.0 made `bulk-transform` resolve relative links from each file's directory, so sites that keep each page in `<Page>/index.md` with links written relative to the docs root got every link nested under the page (`<base_url>/Getting-Started/Kafka-Setup` instead of `<base_url>/Kafka-Setup`), which return 404. The default is back to resolving from `base_url`, as before 1.1.0.
   - Set `relative_links: file` to keep the 1.1.0 behavior (links and query-only links resolve from each file's directory). Any value other than `base_url` or `file` fails with `Invalid relative_links: <value> (use base_url or file)`.
