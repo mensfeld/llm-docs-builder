@@ -42,19 +42,22 @@ module LlmDocsBuilder
       # Byte of a backtick
       BACKTICK_BYTE = '`'.ord
 
+      # Last byte of the end of an HTML comment
+      COMMENT_END_BYTE = '>'.ord
+
       # End of an HTML comment
       COMMENT_END_PATTERN = /-->/
 
-      # End of an inline HTML comment, captured, or the blank line that ends its paragraph first
-      INLINE_COMMENT_END_PATTERN = /(-->)|\n[ \t]*\n/
+      # End of an inline HTML comment, or the blank line that ends its paragraph first
+      INLINE_COMMENT_END_PATTERN = /-->|\n[ \t]*\n/
 
       # Text before an HTML comment that starts an HTML block: indentation and blockquote or list markers
       BLOCK_COMMENT_PREFIX_PATTERN = /\A(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*\z/
 
       private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_ITEM_PATTERN, :ATX_HEADING_PATTERN,
         :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
-        :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_PATTERN,
-        :INLINE_COMMENT_END_PATTERN, :BLOCK_COMMENT_PREFIX_PATTERN
+        :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_BYTE,
+        :COMMENT_END_PATTERN, :INLINE_COMMENT_END_PATTERN, :BLOCK_COMMENT_PREFIX_PATTERN
 
       private
 
@@ -118,7 +121,7 @@ module LlmDocsBuilder
             next if start < plain_until
             next start_pattern = BACKTICK_PATTERN unless scanner.skip_until(INLINE_COMMENT_END_PATTERN)
 
-            unless scanner[1]
+            unless text.getbyte(scanner.pos - 1) == COMMENT_END_BYTE
               plain_until = scanner.pos
               next scanner.pos = start + 4
             end
