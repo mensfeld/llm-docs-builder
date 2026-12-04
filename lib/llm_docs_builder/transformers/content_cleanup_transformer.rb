@@ -94,8 +94,7 @@ module LlmDocsBuilder
           unquote = ->(code) { code.start_with?('>') ? code.gsub(QUOTED_CODE_MARKER_PATTERN, '') : code }
         end
 
-        outside_code(content, block_code: unquote, comments_first: removals.key?(:remove_comments)) do |text|
-          text = remove_comments(text) if removals.key?(:remove_comments)
+        outside_code(content, block_code: unquote, remove_comments: removals.key?(:remove_comments)) do |text|
           text = remove_badges(text) if removals.key?(:remove_badges)
           text = remove_images(text) if removals.key?(:remove_images)
           text = remove_blockquotes(text) if removals.key?(:remove_blockquotes)
@@ -111,14 +110,6 @@ module LlmDocsBuilder
         content = content.sub(/\A---\s*$.*?^---\s*$/m, '')
         content = content.sub(/\A\+\+\+\s*$.*?^\+\+\+\s*$/m, '')
         content
-      end
-
-      # Remove HTML comments
-      #
-      # @param content [String] markdown content with inline code outside comments replaced by placeholders
-      # @return [String] content without comments
-      def remove_comments(content)
-        replace_inline_code_and_comments(content) { |fragment| fragment.start_with?('`') ? fragment : '' }
       end
 
       # Remove badge images
@@ -142,10 +133,8 @@ module LlmDocsBuilder
       def remove_code_examples(content, options)
         removed = ->(_code) { '' }
 
-        content = outside_code(content, block_code: removed, comments_first: options[:remove_comments]) do |text|
-          text = remove_comments(text) if options[:remove_comments]
-          text = remove_badges(text) if options[:remove_badges]
-          text
+        content = outside_code(content, block_code: removed, remove_comments: options[:remove_comments]) do |text|
+          options[:remove_badges] ? remove_badges(text) : text
         end
         # Remove inline code
         content.gsub(/`[^`]+`/, '')

@@ -495,6 +495,16 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("#{lines}\n\n")
       end
 
+      it 'scans many comments on one line in linear time' do
+        line = "#{'x <!-- c --> ' * 64_000}<!-- open\n"
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+        result = transformer.transform(line, remove_comments: true)
+
+        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
+        expect(result).to eq("#{'x  ' * 64_000}<!-- open\n")
+      end
+
       it 'does not end an unclosed inline comment after a blank line' do
         content = "x <!-- open\n\nlater <!-- real --> end\n"
 
