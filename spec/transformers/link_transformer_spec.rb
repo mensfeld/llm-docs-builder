@@ -696,6 +696,33 @@ RSpec.describe LlmDocsBuilder::Transformers::LinkTransformer do
         )
       end
 
+      it 'converts .html URLs followed by punctuation, > or ]' do
+        content = 'See https://x.io/a.html. Or <https://x.io/b.html>, https://x.io/c.html, ' \
+                  "[https://x.io/d.htm] https://x.io/e.html; https://x.io/f.html: https://x.io/g.html!\n" \
+                  'End https://x.io/h.html.'
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(
+          'See https://x.io/a.md. Or <https://x.io/b.md>, https://x.io/c.md, ' \
+          "[https://x.io/d.md] https://x.io/e.md; https://x.io/f.md: https://x.io/g.md!\n" \
+          'End https://x.io/h.md.'
+        )
+      end
+
+      it 'converts .html URLs followed by a run of punctuation' do
+        content = "(see https://x.io/a.html.) Wait https://x.io/b.html...\nOr [https://x.io/c.html:]"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq("(see https://x.io/a.md.) Wait https://x.io/b.md...\nOr [https://x.io/c.md:]")
+      end
+
+      it 'leaves URLs that only start with .html unchanged' do
+        content = 'See https://x.io/a.html5 https://x.io/b.htmlx https://x.io/c.html.bak https://x.io/d.html,x'
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
       it 'converts relative .html link targets' do
         content = '[A](../intro.html) [B](guide.htm#setup) [C](/api/index.html?v=2 "API")'
         result = transformer.transform(content, convert_urls: true)

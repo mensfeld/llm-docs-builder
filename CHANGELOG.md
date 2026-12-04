@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 - [Fix] **`remove_comments` Keeps an Unclosed Inline `<!--` as Text** - A `<!--` inside a paragraph with no `-->` before the next blank line is text, as in CommonMark. Before, a `-->` in a later paragraph closed it, so the text in between was removed, including part of a later inline code span such as `` `<!-- note -->` ``. A comment that starts its own line still runs across blank lines up to its `-->`.
+- [Fix] **`convert_urls` Converts Absolute URLs Before Punctuation** - An absolute `.html`/`.htm` URL followed by `.`, `,`, `;`, `:`, `!`, `>` or `]` (`See https://example.com/page.html.`, `<https://example.com/page.html>`) is now converted to `.md`. The punctuation stays unchanged. Before, only URLs followed by `?`, `#`, `)`, whitespace or a line end were converted.
+- [Fix] **`generate` Puts One Blank Line After `body` and the Title** - A `body` that ends with a newline (as YAML `body: |` does) no longer gives two blank lines before the first section, and without a description there is one blank line after the title instead of two, as the README example shows.
 
 ## 1.1.1 (2026-12-03)
 - [Fix] **`bulk-transform` Resolves Relative Links From `base_url` Again** - 1.1.0 made `bulk-transform` resolve relative links from each file's directory, so sites that keep each page in `<Page>/index.md` with links written relative to the docs root got every link nested under the page (`<base_url>/Getting-Started/Kafka-Setup` instead of `<base_url>/Kafka-Setup`), which return 404. The default is back to resolving from `base_url`, as before 1.1.0.
