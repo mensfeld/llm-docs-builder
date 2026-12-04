@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- [Fix] **`remove_comments` Keeps an Unclosed Inline `<!--` as Text** - A `<!--` inside a paragraph with no `-->` before the next blank line is text, as in CommonMark. Before, a `-->` in a later paragraph closed it, so the text in between was removed, including part of a later inline code span such as `` `<!-- note -->` ``. A comment that starts its own line still runs across blank lines up to its `-->`.
 - [Fix] **`convert_urls` Converts Absolute URLs Before Punctuation** - An absolute `.html`/`.htm` URL followed by `.`, `,`, `;`, `:`, `!`, `>` or `]` (`See https://example.com/page.html.`, `<https://example.com/page.html>`) is now converted to `.md`. The punctuation stays unchanged. Before, only URLs followed by `?`, `#`, `)`, whitespace or a line end were converted.
 - [Fix] **`generate` Puts One Blank Line After `body` and the Title** - A `body` that ends with a newline (as YAML `body: |` does) no longer gives two blank lines before the first section, and without a description there is one blank line after the title instead of two, as the README example shows.
 

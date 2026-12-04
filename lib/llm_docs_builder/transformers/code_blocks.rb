@@ -42,12 +42,30 @@ module LlmDocsBuilder
       # Byte of a backtick
       BACKTICK_BYTE = '`'.ord
 
+      # Last byte of the end of an HTML comment
+      COMMENT_END_BYTE = '>'.ord
+
       # End of an HTML comment
       COMMENT_END_PATTERN = /-->/
 
+      # End of an inline HTML comment, or the blank line (one holding only `>` markers in a blockquote) that ends its
+      # paragraph first
+      INLINE_COMMENT_END_PATTERN = /-->|\n[ \t>]*\r?\n/
+
+      # Text before an HTML comment that starts an HTML block: indentation and blockquote or list markers
+      BLOCK_COMMENT_PREFIX_PATTERN = /\A(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*\z/
+
+      # Bytes that text before an HTML block comment can hold
+      BLOCK_COMMENT_PREFIX_BYTES = " \t>-+*.)0123456789".bytes.freeze
+
+      # Byte of a line break
+      NEWLINE_BYTE = "\n".ord
+
       private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_ITEM_PATTERN, :ATX_HEADING_PATTERN,
         :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
-        :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_PATTERN
+        :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_BYTE,
+        :COMMENT_END_PATTERN, :INLINE_COMMENT_END_PATTERN, :BLOCK_COMMENT_PREFIX_PATTERN,
+        :BLOCK_COMMENT_PREFIX_BYTES, :NEWLINE_BYTE
 
       private
 
@@ -55,12 +73,12 @@ module LlmDocsBuilder
       #
       # @param content [String] markdown content
       # @param block_code [Proc, nil] maps each code block before it is protected
-      # @param comments_first [Boolean, nil] leave backticks inside HTML comments in place, as a comment that starts
-      #   first hides them
+      # @param remove_comments [Boolean, nil] remove HTML comments outside code, in the same scan that finds inline
+      #   code, as a comment that starts first hides backticks inside it
       # @yieldparam text [String] content with code fragments replaced by placeholders
       # @yieldreturn [String] transformed content
       # @return [String] transformed content with the original code restored
-      def outside_code(content, block_code: nil, comments_first: false)
+      def outside_code(content, block_code: nil, remove_comments: false)
         codes = []
         protect = lambda do |code, block: false|
           codes << code
@@ -70,8 +88,8 @@ module LlmDocsBuilder
         text = replace_code_blocks(content) do |code|
           protect.call(block_code ? block_code.call(code) : code, block: true)
         end
-        text = if comments_first
-                 replace_inline_code_outside_comments(text) { |span| protect.call(span) }
+        text = if remove_comments
+                 remove_comments_and_replace_inline_code(text) { |span| protect.call(span) }
                else
                  text.gsub(INLINE_CODE_PATTERN) { protect.call(::Regexp.last_match(0)) }
                end
@@ -79,35 +97,84 @@ module LlmDocsBuilder
         yield(text).gsub(CODE_PLACEHOLDER_PATTERN) { codes[::Regexp.last_match(1).to_i] }
       end
 
-      # Replace inline code spans that do not start inside an HTML comment
+      # Remove HTML comments and replace inline code spans, each hiding the markers of the other inside it
       #
-      # Scans once: a comment is skipped up to its first `-->`, and an unclosed comment ends the search for
-      # comments, as no later `<!--` can be closed either.
+      # Scans once. A comment that starts an HTML block (its line holds only indentation and blockquote or list
+      # markers before it) ends at the first `-->`. An inline comment ends there only when no blank line comes
+      # first: otherwise its `<!--` is text, like every other inline `<!--` up to that blank line. Only the first
+      # `<!--` on a line can start a block, as the text before any later one holds a `<`. A comment with no end ends
+      # the search for comments, as no later `<!--` can be closed either.
       #
       # @param text [String] markdown content
       # @yieldparam span [String] inline code span
       # @yieldreturn [String] replacement for the span
-      # @return [String] content with inline code spans replaced
-      def replace_inline_code_outside_comments(text)
+      # @return [String] content without comments and with inline code spans replaced
+      def remove_comments_and_replace_inline_code(text)
         scanner = StringScanner.new(text, fixed_anchor: true)
         out = +''
         copied = 0
         start_pattern = COMMENT_OR_BACKTICK_PATTERN
+        plain_until = 0
+        line_end = -1
 
         while scanner.skip_until(start_pattern)
-          if text.getbyte(scanner.pos - 1) == BACKTICK_BYTE
-            start = scanner.pos -= 1
-            length = scanner.skip(INLINE_CODE_PATTERN)
-            next scanner.pos += 1 unless length
+          start = scanner.pos - scanner.matched_size
 
-            out << text.byteslice(copied, start - copied) << yield(text.byteslice(start, length))
-            copied = scanner.pos
-          elsif !scanner.skip_until(COMMENT_END_PATTERN)
-            start_pattern = BACKTICK_PATTERN
+          if text.getbyte(start) == BACKTICK_BYTE
+            scanner.pos = start
+            next scanner.pos += 1 unless scanner.skip(INLINE_CODE_PATTERN)
+
+            replacement = yield(text.byteslice(start, scanner.pos - start))
+          else
+            first_on_line = start > line_end
+            line_end = text.byteindex("\n", start) || text.bytesize if first_on_line
+            block = first_on_line && block_comment?(text, start)
+            next if !block && start < plain_until
+
+            case skip_comment(scanner, block)
+            when nil then next start_pattern = BACKTICK_PATTERN
+            when false
+              plain_until = scanner.pos
+              next scanner.pos = start + 4
+            end
+
+            replacement = ''
           end
+
+          out << text.byteslice(copied, start - copied) << replacement
+          copied = scanner.pos
         end
 
         out << text.byteslice(copied, text.bytesize - copied)
+      end
+
+      # Move the scanner past the end of an HTML comment that starts right before it
+      #
+      # @param scanner [StringScanner] scanner placed right after the comment's `<!--`
+      # @param block [Boolean] whether the comment starts an HTML block, so that blank lines do not end it
+      # @return [Boolean, nil] true when the scanner is past the comment's `-->`, false when it is past the blank
+      #   line that ends the paragraph first, nil when the comment has no end
+      def skip_comment(scanner, block)
+        return scanner.skip_until(COMMENT_END_PATTERN) && true if block
+        return unless scanner.skip_until(INLINE_COMMENT_END_PATTERN)
+
+        scanner.string.getbyte(scanner.pos - 1) == COMMENT_END_BYTE
+      end
+
+      # Check whether an HTML comment starts an HTML block rather than sitting inside a paragraph
+      #
+      # @param text [String] markdown content
+      # @param start [Integer] byte offset of the comment's `<!--`
+      # @return [Boolean] true when only indentation and blockquote or list markers precede it on its line
+      def block_comment?(text, start)
+        line_start = start
+        while line_start.positive? && (byte = text.getbyte(line_start - 1)) != NEWLINE_BYTE
+          return false unless BLOCK_COMMENT_PREFIX_BYTES.include?(byte)
+
+          line_start -= 1
+        end
+
+        text.byteslice(line_start, start - line_start).match?(BLOCK_COMMENT_PREFIX_PATTERN)
       end
 
       # Replace fenced and indented code blocks
