@@ -54,10 +54,17 @@ module LlmDocsBuilder
       # Text before an HTML comment that starts an HTML block: indentation and blockquote or list markers
       BLOCK_COMMENT_PREFIX_PATTERN = /\A(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*\z/
 
+      # Bytes that text before an HTML block comment can hold
+      BLOCK_COMMENT_PREFIX_BYTES = " \t>-+*.)0123456789".bytes.freeze
+
+      # Byte of a line break
+      NEWLINE_BYTE = "\n".ord
+
       private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_ITEM_PATTERN, :ATX_HEADING_PATTERN,
         :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
         :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_BYTE,
-        :COMMENT_END_PATTERN, :INLINE_COMMENT_END_PATTERN, :BLOCK_COMMENT_PREFIX_PATTERN
+        :COMMENT_END_PATTERN, :INLINE_COMMENT_END_PATTERN, :BLOCK_COMMENT_PREFIX_PATTERN,
+        :BLOCK_COMMENT_PREFIX_BYTES, :NEWLINE_BYTE
 
       private
 
@@ -159,7 +166,12 @@ module LlmDocsBuilder
       # @param start [Integer] byte offset of the comment's `<!--`
       # @return [Boolean] true when only indentation and blockquote or list markers precede it on its line
       def block_comment?(text, start)
-        line_start = start.zero? ? 0 : (text.byterindex("\n", start - 1) || -1) + 1
+        line_start = start
+        while line_start.positive? && (byte = text.getbyte(line_start - 1)) != NEWLINE_BYTE
+          return false unless BLOCK_COMMENT_PREFIX_BYTES.include?(byte)
+
+          line_start -= 1
+        end
 
         text.byteslice(line_start, start - line_start).match?(BLOCK_COMMENT_PREFIX_PATTERN)
       end
