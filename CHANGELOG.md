@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+- [Fix] **`convert_urls` Converts Absolute URLs Before Punctuation** - An absolute `.html`/`.htm` URL followed by `.`, `,`, `;`, `:`, `!`, `>` or `]` (`See https://example.com/page.html.`, `<https://example.com/page.html>`) is now converted to `.md`. The punctuation stays unchanged. Before, only URLs followed by `?`, `#`, `)`, whitespace or a line end were converted.
+- [Fix] **`generate` Puts One Blank Line After `body` and the Title** - A `body` that ends with a newline (as YAML `body: |` does) no longer gives two blank lines before the first section, and without a description there is one blank line after the title instead of two, as the README example shows.
+
 ## 1.1.1 (2026-12-03)
 - [Fix] **`bulk-transform` Resolves Relative Links From `base_url` Again** - 1.1.0 made `bulk-transform` resolve relative links from each file's directory, so sites that keep each page in `<Page>/index.md` with links written relative to the docs root got every link nested under the page (`<base_url>/Getting-Started/Kafka-Setup` instead of `<base_url>/Kafka-Setup`), which return 404. The default is back to resolving from `base_url`, as before 1.1.0.
   - Set `relative_links: file` to keep the 1.1.0 behavior (links and query-only links resolve from each file's directory). Any value other than `base_url` or `file` fails with `Invalid relative_links: <value> (use base_url or file)`.

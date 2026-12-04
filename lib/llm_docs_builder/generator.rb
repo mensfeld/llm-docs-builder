@@ -272,12 +272,15 @@ module LlmDocsBuilder
       content = []
       content << "# #{title}"
       content << ''
-      content << "> #{description}" if description
-      content << ''
+      if description
+        content << "> #{description}"
+        content << ''
+      end
 
       # Add optional body content
-      if options[:body] && !options[:body].empty?
-        content << options[:body]
+      body = options[:body]&.sub(/\n+\z/, '')
+      if body && !body.empty?
+        content << body
         content << ''
       end
 

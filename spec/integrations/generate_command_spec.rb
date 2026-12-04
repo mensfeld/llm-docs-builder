@@ -627,4 +627,51 @@ RSpec.describe 'generate command' do
     expect(content).not_to include('Main')
     expect(content).to include('- [API](api.md): The api.')
   end
+
+  it 'matches the README body content example' do
+    FileUtils.mkdir_p(File.join(temp_dir, 'docs'))
+    File.write(File.join(temp_dir, 'docs', 'guide.md'), "# Guide\n")
+
+    File.write(File.join(temp_dir, 'config.yml'), <<~YAML)
+      title: My Project
+      description: Brief description
+      body: |
+        This framework is built on Ruby and focuses on performance.
+        Key concepts: streaming, batching, and parallel processing.
+      docs: ./docs
+      output: llms.txt
+    YAML
+    File.write(File.join(temp_dir, 'no-description.yml'), <<~YAML)
+      title: My Project
+      docs: ./docs
+      output: no-description.txt
+    YAML
+
+    _, _stderr, status = run_cli_in(temp_dir, 'generate', '--config', 'config.yml')
+
+    expect(status.success?).to be true
+    expect(File.read(File.join(temp_dir, 'llms.txt'))).to eq(<<~MD)
+      # My Project
+
+      > Brief description
+
+      This framework is built on Ruby and focuses on performance.
+      Key concepts: streaming, batching, and parallel processing.
+
+      ## Documentation
+
+      - [Guide](guide.md)
+    MD
+
+    _, _stderr, status = run_cli_in(temp_dir, 'generate', '--config', 'no-description.yml')
+
+    expect(status.success?).to be true
+    expect(File.read(File.join(temp_dir, 'no-description.txt'))).to eq(<<~MD)
+      # My Project
+
+      ## Documentation
+
+      - [Guide](guide.md)
+    MD
+  end
 end

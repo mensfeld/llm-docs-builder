@@ -472,6 +472,36 @@ RSpec.describe 'bulk-transform command' do
     MD
   end
 
+  it 'converts absolute .html URLs followed by punctuation, > or ]' do
+    docs_dir = File.join(temp_dir, 'docs')
+    FileUtils.mkdir_p(docs_dir)
+
+    File.write(File.join(docs_dir, 'page.md'), <<~MD)
+      # Page
+
+      See https://e.com/a.html. Or <https://e.com/b.html>, https://e.com/c.html, [https://e.com/d.html].
+      Keep https://e.com/e.html5 and https://e.com/f.html.bak.
+    MD
+
+    config_file = File.join(temp_dir, 'config.yml')
+    File.write(config_file, <<~YAML)
+      docs: #{docs_dir}
+      convert_urls: true
+    YAML
+
+    _, _stderr, status = run_cli('bulk-transform', '--config', config_file)
+
+    expect(status.success?).to be true
+
+    content = File.read(File.join(docs_dir, 'page.llm.md'))
+    expect(content).to eq(<<~MD.chomp)
+      # Page
+
+      See https://e.com/a.md. Or <https://e.com/b.md>, https://e.com/c.md, [https://e.com/d.md].
+      Keep https://e.com/e.html5 and https://e.com/f.html.bak.
+    MD
+  end
+
   it 'skips excluded nested directories and hidden directories' do
     docs_dir = File.join(temp_dir, 'docs')
     FileUtils.mkdir_p(File.join(docs_dir, 'private', 'sub'))

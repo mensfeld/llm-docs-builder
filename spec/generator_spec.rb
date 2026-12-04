@@ -74,6 +74,73 @@ RSpec.describe LlmDocsBuilder::Generator do
       expect(content).to include('> Custom description')
     end
 
+    it 'separates the body from the sections with one blank line' do
+      File.write(File.join(temp_dir, 'guide.md'), "# Guide\n")
+
+      gen = described_class.new(temp_dir, title: 'Project', description: 'Brief', body: "Line one.\nLine two.\n")
+
+      expect(gen.generate).to eq(<<~MD)
+        # Project
+
+        > Brief
+
+        Line one.
+        Line two.
+
+        ## Documentation
+
+        - [Guide](guide.md)
+      MD
+    end
+
+    it 'separates a body with several trailing newlines from the sections with one blank line' do
+      File.write(File.join(temp_dir, 'guide.md'), "# Guide\n")
+
+      gen = described_class.new(temp_dir, title: 'Project', description: 'Brief', body: "Line one.\n\n\n")
+
+      expect(gen.generate).to eq(<<~MD)
+        # Project
+
+        > Brief
+
+        Line one.
+
+        ## Documentation
+
+        - [Guide](guide.md)
+      MD
+    end
+
+    it 'adds no body lines for a newline-only body' do
+      File.write(File.join(temp_dir, 'guide.md'), "# Guide\n")
+
+      gen = described_class.new(temp_dir, title: 'Project', description: 'Brief', body: "\n")
+
+      expect(gen.generate).to eq(<<~MD)
+        # Project
+
+        > Brief
+
+        ## Documentation
+
+        - [Guide](guide.md)
+      MD
+    end
+
+    it 'puts one blank line after the title when there is no description' do
+      File.write(File.join(temp_dir, 'guide.md'), "# Guide\n")
+
+      gen = described_class.new(temp_dir, title: 'Project')
+
+      expect(gen.generate).to eq(<<~MD)
+        # Project
+
+        ## Documentation
+
+        - [Guide](guide.md)
+      MD
+    end
+
     it 'handles single file path' do
       file_path = File.join(temp_dir, 'single.md')
       File.write(file_path, "# Single File\n\nContent here")
