@@ -496,13 +496,13 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       end
 
       it 'scans many comments on one line in linear time' do
-        line = "#{'x <!-- c --> ' * 64_000}<!-- open\n"
+        line = "#{'x <!-- c --> ' * 256_000}<!-- open\n"
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
         result = transformer.transform(line, remove_comments: true)
 
         expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
-        expect(result).to eq("#{'x  ' * 64_000}<!-- open\n")
+        expect(result).to eq("#{'x  ' * 256_000}<!-- open\n")
       end
 
       it 'does not end an unclosed inline comment after a blank line' do
@@ -529,6 +529,37 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("x <!-- open\n\nSee  here.\n")
       end
 
+      {
+        'a blank line with spaces and tabs' => "x <!-- a\n  \t \nb --> c\n",
+        'a blank line in a blockquote' => "> x <!-- open\n>\n> later --> end\n",
+        'a CRLF blank line' => "x <!-- open\r\n\r\nlater --> end\r\n"
+      }.each do |name, content|
+        it "does not end an unclosed inline comment after #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      {
+        'in a blockquote' => "> Type <!-- open.\n>\n> Write `<!-- note -->` here.\n",
+        'with CRLF line endings' => "Type <!-- open.\r\n\r\nWrite `<!-- note -->` here.\r\n"
+      }.each do |name, content|
+        it "keeps inline code after an unclosed inline comment #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      ["-<!-- a\n\nb -->\n", "-- <!-- a\n\nb -->\n"].each do |content|
+        it "does not treat a comment after a marker-like prefix as a block comment: #{content.inspect}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
       it 'ends an inline comment on a later line of its paragraph' do
         result = transformer.transform("x <!-- a\nb --> c\n", remove_comments: true)
 
@@ -539,7 +570,8 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'at the start of a line' => ["<!-- a\n\nb -->\nc\n", "\nc\n"],
         'after an unclosed inline comment' => ["x <!-- a\n<!-- b\n\nc -->\nd\n", "x <!-- a\n\nd\n"],
         'in a list item' => ["- <!-- a\n\n  b -->\n- c\n", "- \n- c\n"],
-        'in a blockquote' => ["> <!-- a\n\n> b -->\nc\n", "> \nc\n"]
+        'in a blockquote' => ["> <!-- a\n\n> b -->\nc\n", "> \nc\n"],
+        'in an ordered list item' => ["1. <!-- a\n\n   b -->\n2. c\n", "1. \n2. c\n"]
       }.each do |name, (content, expected)|
         it "removes a block comment #{name} across a blank line" do
           result = transformer.transform(content, remove_comments: true)

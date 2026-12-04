@@ -48,8 +48,9 @@ module LlmDocsBuilder
       # End of an HTML comment
       COMMENT_END_PATTERN = /-->/
 
-      # End of an inline HTML comment, or the blank line that ends its paragraph first
-      INLINE_COMMENT_END_PATTERN = /-->|\n[ \t]*\n/
+      # End of an inline HTML comment, or the blank line (one holding only `>` markers in a blockquote) that ends its
+      # paragraph first
+      INLINE_COMMENT_END_PATTERN = /-->|\n[ \t>]*\r?\n/
 
       # Text before an HTML comment that starts an HTML block: indentation and blockquote or list markers
       BLOCK_COMMENT_PREFIX_PATTERN = /\A(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*\z/
