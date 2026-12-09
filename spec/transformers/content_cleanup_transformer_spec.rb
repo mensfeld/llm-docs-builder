@@ -585,6 +585,12 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("x  c\n")
       end
 
+      it 'ends an inline comment on a heading-like paragraph continuation line indented four spaces' do
+        result = transformer.transform("x\n    # H <!-- a\nb --> c\n", remove_comments: true)
+
+        expect(result).to eq("x\n    # H  c\n")
+      end
+
       it 'ends an inline comment at a hash not followed by a space' do
         result = transformer.transform("x <!-- a\n#b --> c\n", remove_comments: true)
 
@@ -626,6 +632,28 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         end
       end
 
+      it 'removes a comment indented two spaces after a blockquote paragraph as a block comment' do
+        result = transformer.transform("> x\n>   <!-- a\n>\n> b -->\nc\n", remove_comments: true)
+
+        expect(result).to eq("> x\n>   \nc\n")
+      end
+
+      it 'keeps a later comment on the line of a block comment inline' do
+        content = "<!-- a --> x <!-- b\n\nc -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(" x <!-- b\n\nc -->\n")
+      end
+
+      it 'keeps a comment inline after inline code that hides a comment at its line start' do
+        content = "-     `a\n<!--`<!-- c\n\nd -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
       it 'keeps a comment indented four spaces past a list marker on the first line as text' do
         content = "-     <!-- a\n\nb -->\n\nc\n"
 
@@ -636,7 +664,10 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
       {
         'in a list item' => ["- x\n    <!-- a\n\nb -->\nc\n", "- x\n    \nc\n"],
-        'after a blank line in a list item' => ["- x\n\n    <!-- a\n\nb -->\nc\n", "- x\n\n    \nc\n"]
+        'after a blank line in a list item' => ["- x\n\n    <!-- a\n\nb -->\nc\n", "- x\n\n    \nc\n"],
+        'after a line of spaces in a list item' => ["- x\n \n     <!-- a\n\n  b -->\n", "- x\n \n     \n"],
+        'with a tab in a list item' => ["- x\n   \t<!-- a\n\nb -->\nc\n", "- x\n   \t\nc\n"],
+        'in a list item in a blockquote' => ["> - x\n>     <!-- a\n>\n> b -->\nc\n", "> - x\n>     \nc\n"]
       }.each do |name, (content, expected)|
         it "removes a comment indented four spaces #{name} as a block comment" do
           result = transformer.transform(content, remove_comments: true)
