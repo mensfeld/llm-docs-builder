@@ -113,13 +113,17 @@ module LlmDocsBuilder
       class ListState
         # @return [Integer] byte offset of the next line to read
         attr_accessor :next_line
+
         # @return [Boolean] whether a blank line or a paragraph-ending line came before the next line, so that it
         #   cannot be a lazy paragraph continuation
         attr_accessor :paragraph_closed
+
         # @return [Integer] byte offset of the next line that starts a list item, -1 before the first search
         attr_accessor :next_item_line
+
         # @return [Array<Integer>] content columns of the open list items, innermost last
         attr_reader :columns
+
         # @return [Array<String>] original code blocks by placeholder index, as a code block's placeholder starts
         #   its line where the block's first line may have been indented
         attr_reader :code_blocks
