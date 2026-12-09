@@ -773,6 +773,9 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'after a tab-indented fence in a list item' => [
           "- a\n\n\t```\n\tx\n\t```\n    <!-- c\n\nd -->\ne\n", "- a\n\n\t```\n\tx\n\t```\n    \ne\n"
         ],
+        'after a blank line in an ordered list item with a parenthesis' => [
+          "1) a\n\n    <!-- c\n\nd -->\ne\n", "1) a\n\n    \ne\n"
+        ],
         'after a comment line that closes a list' => [
           "- item\n<!-- z -->\npara\n    <!-- c\n\nd -->\ne\n", "- item\n\npara\n    <!-- c\n\nd -->\ne\n"
         ],
