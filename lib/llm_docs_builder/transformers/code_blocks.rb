@@ -22,7 +22,7 @@ module LlmDocsBuilder
       LIST_ITEM_PATTERN = /\A {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|\s*\z)/
 
       # Opening sequence of an ATX heading
-      ATX_HEADING_MARKER_PATTERN = /\#{1,6}(?=\s|\z)/
+      ATX_HEADING_MARKER_PATTERN = /\#{1,6}(?=[ \t\r\n]|\z)/
 
       # ATX heading line
       ATX_HEADING_PATTERN = /\A#{ATX_HEADING_MARKER_PATTERN}/
