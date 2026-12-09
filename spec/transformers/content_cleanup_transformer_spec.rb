@@ -629,7 +629,10 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'four spaces after a line indented one space' => " para\n    <!-- c\n\nd -->\ne\n",
         'five spaces after a line indented two spaces' => "  para\n     <!-- c\n\nd -->\ne\n",
         'four spaces past an indented list item continuation' => "- item\n    more\n      <!-- c\n\nd -->\ne\n",
-        'four spaces past a closed list' => "- a\n\nfoo\n\n  p\n    <!-- c\n\nd -->\ne\n"
+        'four spaces past a closed list' => "- a\n\nfoo\n\n  p\n    <!-- c\n\nd -->\ne\n",
+        'four spaces past a list closed by a line indented one space' => "- a\n\n y\n    <!-- c\n\nd -->\ne\n",
+        'four spaces past a list closed below its indented code' =>
+          "- a\n\n      x\n\n y\n    <!-- c\n\nd -->\ne\n"
       }.each do |name, content|
         it "keeps a comment on a paragraph continuation line indented #{name} as inline text" do
           result = transformer.transform(content, remove_comments: true)
@@ -695,7 +698,11 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'with a tab in a list item' => ["- x\n   \t<!-- a\n\nb -->\nc\n", "- x\n   \t\nc\n"],
         'in a list item in a blockquote' => ["> - x\n>     <!-- a\n>\n> b -->\nc\n", "> - x\n>     \nc\n"],
         'after a lazy continuation line' => ["- item\nlazy\n    <!-- c\n\nd -->\ne\n", "- item\nlazy\n    \ne\n"],
-        'in a later paragraph of a list item' => ["- a\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n\n  para\n    \ne\n"],
+        'in a second list item paragraph' => ["- a\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n\n  para\n    \ne\n"],
+        'after two blank lines in a list item' => [
+          "- a\n\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n\n\n  para\n    \ne\n"
+        ],
+        'after a wide list marker' => ["-   x\n      <!-- c\n\nd -->\ne\n", "-   x\n      \ne\n"],
         'in a later paragraph after a nested list' => [
           "- a\n  - b\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n  - b\n\n  para\n    \ne\n"
         ]
