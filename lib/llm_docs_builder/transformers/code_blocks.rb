@@ -124,6 +124,8 @@ module LlmDocsBuilder
         #   its line where the block's first line may have been indented
         attr_reader :code_blocks
 
+        # Start before the first line, with no list item open
+        #
         # @param code_blocks [Array<String>] original code blocks by placeholder index
         def initialize(code_blocks)
           @next_line = 0
