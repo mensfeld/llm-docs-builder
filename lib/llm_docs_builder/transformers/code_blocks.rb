@@ -19,8 +19,11 @@ module LlmDocsBuilder
       # Blockquote markers at the start of a line
       BLOCKQUOTE_PREFIX_PATTERN = /\A#{BLOCKQUOTE_MARKERS_PATTERN}/
 
+      # List item marker: a bullet, or an ordinal followed by `.` or `)`
+      LIST_MARKER_PATTERN = /[-+*]|\d{1,9}[.)]/
+
       # Line that starts a list item
-      LIST_ITEM_PATTERN = /\A {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|\s*\z)/
+      LIST_ITEM_PATTERN = /\A {0,3}#{LIST_MARKER_PATTERN}(?:[ \t]|\s*\z)/
 
       # Opening sequence of an ATX heading
       ATX_HEADING_MARKER_PATTERN = /\#{1,6}(?=[ \t\r\n]|\z)/
@@ -77,7 +80,7 @@ module LlmDocsBuilder
       HEADING_COMMENT_END_PATTERN = /-->|\n/
 
       # Start of a line that starts an HTML block comment: indentation and blockquote or list markers, then `<!--`
-      BLOCK_COMMENT_LINE_PATTERN = /(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*<!--/
+      BLOCK_COMMENT_LINE_PATTERN = /(?:[ \t]*(?:>|#{LIST_MARKER_PATTERN}[ \t]))*[ \t]*<!--/
 
       # Rest of a blank line
       BLANK_LINE_PATTERN = /[ \t]*\r?\n/
@@ -86,10 +89,10 @@ module LlmDocsBuilder
       INDENT_PATTERN = /[ \t]*/
 
       # List item marker and the spaces after it, up to the item's content
-      LIST_MARKER_PATTERN = /(?:[-+*]|\d{1,9}[.)])[ \t]+/
+      LIST_ITEM_OPENING_PATTERN = /#{LIST_MARKER_PATTERN}[ \t]+/
 
       # Text that starts a list item line, after its line break
-      LIST_ITEM_LINE_PATTERN = /#{BLOCKQUOTE_MARKERS_PATTERN}#{INDENT_PATTERN}#{LIST_MARKER_PATTERN}/
+      LIST_ITEM_LINE_PATTERN = /#{BLOCKQUOTE_MARKERS_PATTERN}#{INDENT_PATTERN}#{LIST_ITEM_OPENING_PATTERN}/
 
       # List item line at the start of the content
       FIRST_LIST_ITEM_LINE_PATTERN = /\A#{LIST_ITEM_LINE_PATTERN}/
@@ -103,15 +106,43 @@ module LlmDocsBuilder
       # Indentation that makes a line a paragraph continuation rather than the start of a block
       CONTINUATION_INDENT = 4
 
+      # Tab stop width: a tab advances to the next multiple of it
+      TAB_STOP = 4
+
+      # Where the list item pass of a comment scan stands, see {CodeBlocks#container_column}
+      class ListState
+        # @return [Integer] byte offset of the next line to read
+        attr_accessor :next_line
+        # @return [Boolean] whether a blank line or a paragraph-ending line came before the next line, so that it
+        #   cannot be a lazy paragraph continuation
+        attr_accessor :paragraph_closed
+        # @return [Integer] byte offset of the next line that starts a list item, -1 before the first search
+        attr_accessor :next_item_line
+        # @return [Array<Integer>] content columns of the open list items, innermost last
+        attr_reader :columns
+        # @return [Array<String>] original code blocks by placeholder index, as a code block's placeholder starts
+        #   its line where the block's first line may have been indented
+        attr_reader :code_blocks
+
+        # @param code_blocks [Array<String>] original code blocks by placeholder index
+        def initialize(code_blocks)
+          @next_line = 0
+          @paragraph_closed = true
+          @next_item_line = -1
+          @columns = []
+          @code_blocks = code_blocks
+        end
+      end
+
       private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_MARKERS_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN,
-        :LIST_ITEM_PATTERN, :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :ATX_HEADING_LINE_PATTERN,
-        :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN, :CODE_BLOCK_INDEX_PATTERN, :NON_BLANK_PATTERN,
-        :INLINE_CODE_PLACEHOLDER_PATTERN,
+        :LIST_MARKER_PATTERN, :LIST_ITEM_PATTERN, :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN,
+        :ATX_HEADING_LINE_PATTERN, :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN,
+        :CODE_BLOCK_INDEX_PATTERN, :NON_BLANK_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
         :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_BYTE,
         :COMMENT_END_PATTERN, :PARAGRAPH_END_LINE_PATTERN, :INLINE_COMMENT_END_PATTERN, :HEADING_COMMENT_END_PATTERN,
         :BLOCK_COMMENT_LINE_PATTERN, :BLANK_LINE_PATTERN, :INDENT_PATTERN,
-        :LIST_MARKER_PATTERN, :LIST_ITEM_LINE_PATTERN, :FIRST_LIST_ITEM_LINE_PATTERN, :NEXT_LIST_ITEM_LINE_PATTERN,
-        :TAB_BYTE, :CONTINUATION_INDENT
+        :LIST_ITEM_OPENING_PATTERN, :LIST_ITEM_LINE_PATTERN, :FIRST_LIST_ITEM_LINE_PATTERN,
+        :NEXT_LIST_ITEM_LINE_PATTERN, :TAB_BYTE, :CONTINUATION_INDENT, :TAB_STOP, :ListState
 
       private
 
@@ -155,15 +186,14 @@ module LlmDocsBuilder
       # the search for comments, as no later `<!--` can be closed either.
       #
       # @param text [String] markdown content
-      # @param code_blocks [Array<String>] original code blocks by placeholder index, as a code block's placeholder
-      #   starts its line where the block's first line may have been indented
+      # @param code_blocks [Array<String>] original code blocks by placeholder index, see {ListState#code_blocks}
       # @yieldparam span [String] inline code span
       # @yieldreturn [String] replacement for the span
       # @return [String] content without comments and with inline code spans replaced
       def remove_comments_and_replace_inline_code(text, code_blocks)
         scanner = StringScanner.new(text, fixed_anchor: true)
         lines = StringScanner.new(text)
-        lists = [0, true, -1]
+        list_state = ListState.new(code_blocks)
         out = +''
         copied = 0
         start_pattern = COMMENT_OR_BACKTICK_PATTERN
@@ -181,7 +211,7 @@ module LlmDocsBuilder
           else
             if start > line_end
               line_end = text.byteindex("\n", start) || text.bytesize
-              kind = comment_kind(lines, start, lists, code_blocks)
+              kind = comment_kind(lines, start, list_state)
             elsif kind == :block
               kind = :inline
             end
@@ -222,15 +252,14 @@ module LlmDocsBuilder
       #
       # @param lines [StringScanner] scanner over the content
       # @param start [Integer] byte offset of the comment's `<!--`
-      # @param lists [Array] list state, see {#container_column}
-      # @param code_blocks [Array<String>] original code blocks, see {#remove_comments_and_replace_inline_code}
+      # @param list_state [ListState] list item pass state, see {#container_column}
       # @return [Symbol] `:block` when the comment starts an HTML block, `:heading` when its line is an ATX heading,
       #   `:inline` otherwise
-      def comment_kind(lines, start, lists, code_blocks)
+      def comment_kind(lines, start, list_state)
         lines.pos = (lines.string.byterindex("\n", start) || -1) + 1
         return :heading if lines.match?(ATX_HEADING_LINE_PATTERN)
 
-        block_comment?(lines, start, lists, code_blocks) ? :block : :inline
+        block_comment?(lines, start, list_state) ? :block : :inline
       end
 
       # Check whether an HTML comment starts an HTML block rather than sitting inside a paragraph
@@ -241,11 +270,10 @@ module LlmDocsBuilder
       #
       # @param lines [StringScanner] scanner over the content, placed at the start of the comment's line
       # @param start [Integer] byte offset of the comment's `<!--`
-      # @param lists [Array] list state, see {#container_column}
-      # @param code_blocks [Array<String>] original code blocks, see {#remove_comments_and_replace_inline_code}
+      # @param list_state [ListState] list item pass state, see {#container_column}
       # @return [Boolean] true when only indentation and blockquote or list markers precede it on its line and it
       #   is not indented four or more columns past its container's content column
-      def block_comment?(lines, start, lists, code_blocks)
+      def block_comment?(lines, start, list_state)
         line_start = lines.pos
         return false unless lines.match?(BLOCK_COMMENT_LINE_PATTERN) == start - line_start + 4
 
@@ -253,7 +281,7 @@ module LlmDocsBuilder
         indent = column_width(lines.string, lines.pos, start)
         return true if indent < CONTINUATION_INDENT
 
-        indent - container_column(lines, line_start, lists, code_blocks) < CONTINUATION_INDENT
+        indent - container_column(lines, line_start, list_state) < CONTINUATION_INDENT
       end
 
       # Content column of the list item that holds a line
@@ -265,52 +293,52 @@ module LlmDocsBuilder
       #
       # @param lines [StringScanner] scanner over the content
       # @param line_start [Integer] byte offset of the line, not before the line of the previous call
-      # @param lists [Array] offset of the next line to read, whether a blank line or a paragraph end came before
-      #   it (so no lazy line can follow), offset of the next line that starts a list item, then the content
-      #   columns of the open list items, innermost last; updated by this call
-      # @param code_blocks [Array<String>] original code blocks, see {#remove_comments_and_replace_inline_code}
+      # @param list_state [ListState] list item pass state, updated by this call
       # @return [Integer] content column of the innermost list item holding the line, or 0 outside lists
-      def container_column(lines, line_start, lists, code_blocks)
+      def container_column(lines, line_start, list_state)
         text = lines.string
+        columns = list_state.columns
 
-        while lists[0] < line_start
-          break lists[0] = line_start unless next_list_line(text, line_start, lists)
+        while list_state.next_line < line_start
+          break list_state.next_line = line_start unless next_list_line(text, line_start, list_state)
 
-          lines.pos = lists[0]
-          lists[0] = (text.byteindex("\n", lists[0]) || text.bytesize) + 1
+          lines.pos = list_state.next_line
+          list_state.next_line = (text.byteindex("\n", list_state.next_line) || text.bytesize) + 1
           lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
-          next lists[1] = true if lines.match?(BLANK_LINE_PATTERN)
+          next list_state.paragraph_closed = true if lines.match?(BLANK_LINE_PATTERN)
 
           paragraph_end = lines.match?(PARAGRAPH_END_LINE_PATTERN)
-          lists[1] = true if paragraph_end
+          list_state.paragraph_closed = true if paragraph_end
           if paragraph_end && lines.scan(CODE_BLOCK_INDEX_PATTERN)
-            column = code_column(code_blocks[lines[1].to_i])
-            lists.pop while lists.size > 3 && lists.last > column
+            column = code_column(list_state.code_blocks[lines[1].to_i])
+            columns.pop while columns.any? && columns.last > column
           else
-            read_list_line(lines, lists)
+            read_list_line(lines, list_state)
           end
-          lists[1] = !paragraph_end.nil?
+          list_state.paragraph_closed = !paragraph_end.nil?
         end
-        return 0 if lists.size == 3
+        return 0 if columns.empty?
 
         lines.pos = line_start
         lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
-        read_list_line(lines, lists, open: false)
-        lists.size > 3 ? lists.last : 0
+        read_list_line(lines, list_state, open: false)
+        columns.last || 0
       end
 
       # Move the list state to the next line that can change it
       #
       # @param text [String] markdown content
       # @param line_start [Integer] byte offset of the line asked about
-      # @param lists [Array] list state, see {#container_column}
+      # @param list_state [ListState] list item pass state, see {#container_column}
       # @return [Boolean] false when no line before `line_start` can change the list state
-      def next_list_line(text, line_start, lists)
-        return true if lists.size > 3
+      def next_list_line(text, line_start, list_state)
+        return true if list_state.columns.any?
 
-        lists[2] = next_list_item_line(text, lists[0]) if lists[2] < lists[0]
-        lists[0] = lists[2]
-        lists[2] < line_start
+        if list_state.next_item_line < list_state.next_line
+          list_state.next_item_line = next_list_item_line(text, list_state.next_line)
+        end
+        list_state.next_line = list_state.next_item_line
+        list_state.next_item_line < line_start
       end
 
       # Find the first line at or after an offset that starts a list item
@@ -327,19 +355,20 @@ module LlmDocsBuilder
       # Close the list items a line ends and open the one it starts
       #
       # @param lines [StringScanner] scanner placed after the line's blockquote markers
-      # @param lists [Array] list state, see {#container_column}
+      # @param list_state [ListState] list item pass state, see {#container_column}
       # @param open [Boolean] whether a list marker on the line opens an item
       # @return [void]
-      def read_list_line(lines, lists, open: true)
+      def read_list_line(lines, list_state, open: true)
         content_start = lines.pos
         lines.skip(INDENT_PATTERN)
         indent = column_width(lines.string, content_start, lines.pos)
-        marker = open && lines.skip(LIST_MARKER_PATTERN)
-        lists.pop while lists.size > 3 && lists.last > indent && (marker || lists[1])
-        lists << column_width(lines.string, content_start, lines.pos) if marker
+        marker = open && lines.skip(LIST_ITEM_OPENING_PATTERN)
+        columns = list_state.columns
+        columns.pop while columns.any? && columns.last > indent && (marker || list_state.paragraph_closed)
+        columns << column_width(lines.string, content_start, lines.pos) if marker
       end
 
-      # Width of text at the start of a line, with tabs advancing to the next multiple of four columns
+      # Width of text at the start of a line, with tabs advancing to the next tab stop
       #
       # @param text [String] markdown content
       # @param from [Integer] byte offset where the text starts
@@ -348,7 +377,7 @@ module LlmDocsBuilder
       def column_width(text, from, to)
         column = 0
         while from < to
-          column += text.getbyte(from) == TAB_BYTE ? CONTINUATION_INDENT - (column % CONTINUATION_INDENT) : 1
+          column += text.getbyte(from) == TAB_BYTE ? TAB_STOP - (column % TAB_STOP) : 1
           from += 1
         end
         column
@@ -358,7 +387,7 @@ module LlmDocsBuilder
       #
       # @param code [String] code block lines
       # @return [Integer] column of the first non-blank character (a code block's first line has one), tabs to
-      #   the next multiple of four
+      #   the next tab stop
       def code_column(code)
         quote = code[BLOCKQUOTE_PREFIX_PATTERN].bytesize
         column_width(code, quote, code.byteindex(NON_BLANK_PATTERN, quote))
