@@ -141,7 +141,6 @@ module LlmDocsBuilder
         start_pattern = COMMENT_OR_BACKTICK_PATTERN
         plain_until = 0
         line_end = -1
-        heading = false
 
         while scanner.skip_until(start_pattern)
           start = scanner.pos - scanner.matched_size
@@ -153,13 +152,14 @@ module LlmDocsBuilder
             replacement = yield(text.byteslice(start, scanner.pos - start))
           else
             if start > line_end
-              line_end, heading, block = comment_line(lines, start)
-            else
-              block = false
+              line_end = text.byteindex("\n", start) || text.bytesize
+              kind = comment_kind(lines, start)
+            elsif kind == :block
+              kind = :inline
             end
-            next if !block && start < plain_until
+            next if kind != :block && start < plain_until
 
-            case skip_comment(scanner, block, heading)
+            case skip_comment(scanner, kind)
             when nil then next start_pattern = BACKTICK_PATTERN
             when false
               plain_until = scanner.pos
@@ -179,29 +179,28 @@ module LlmDocsBuilder
       # Move the scanner past the end of an HTML comment that starts right before it
       #
       # @param scanner [StringScanner] scanner placed right after the comment's `<!--`
-      # @param block [Boolean] whether the comment starts an HTML block, so that blank lines do not end it
-      # @param heading [Boolean] whether the comment is on an ATX heading line, so that its line end ends it
+      # @param kind [Symbol] `:block` when the comment starts an HTML block, so that blank lines do not end it,
+      #   `:heading` when it is on an ATX heading line, so that its line end ends it, `:inline` otherwise
       # @return [Boolean, nil] true when the scanner is past the comment's `-->`, false when it is past the blank
       #   line or at the line that ends the paragraph first, nil when the comment has no end
-      def skip_comment(scanner, block, heading)
-        return scanner.skip_until(COMMENT_END_PATTERN) && true if block
-        return unless scanner.skip_until(heading ? HEADING_COMMENT_END_PATTERN : INLINE_COMMENT_END_PATTERN)
+      def skip_comment(scanner, kind)
+        return scanner.skip_until(COMMENT_END_PATTERN) && true if kind == :block
+        return unless scanner.skip_until(kind == :heading ? HEADING_COMMENT_END_PATTERN : INLINE_COMMENT_END_PATTERN)
 
         scanner.string.getbyte(scanner.pos - 1) == COMMENT_END_BYTE
       end
 
-      # Classify the line of the first HTML comment on it
+      # Classify the first HTML comment on a line
       #
       # @param lines [StringScanner] scanner over the content
       # @param start [Integer] byte offset of the comment's `<!--`
-      # @return [Array(Integer, Boolean, Boolean)] byte offset of the line's end, whether the line is an ATX heading,
-      #   and whether the comment starts an HTML block
-      def comment_line(lines, start)
-        text = lines.string
-        line_end = text.byteindex("\n", start) || text.bytesize
-        lines.pos = (text.byterindex("\n", start) || -1) + 1
+      # @return [Symbol] `:block` when the comment starts an HTML block, `:heading` when its line is an ATX heading,
+      #   `:inline` otherwise
+      def comment_kind(lines, start)
+        lines.pos = (lines.string.byterindex("\n", start) || -1) + 1
+        return :heading if lines.match?(ATX_HEADING_LINE_PATTERN)
 
-        [line_end, lines.match?(ATX_HEADING_LINE_PATTERN), block_comment?(lines, start)]
+        block_comment?(lines, start) ? :block : :inline
       end
 
       # Check whether an HTML comment starts an HTML block rather than sitting inside a paragraph
