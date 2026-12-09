@@ -27,8 +27,8 @@ module LlmDocsBuilder
       # ATX heading line
       ATX_HEADING_PATTERN = /\A#{ATX_HEADING_MARKER_PATTERN}/
 
-      # Text before an HTML comment on an ATX heading line
-      ATX_HEADING_PREFIX_PATTERN = /\A#{BLOCKQUOTE_MARKERS_PATTERN} {0,3}#{ATX_HEADING_MARKER_PATTERN}/
+      # Start of an ATX heading line
+      ATX_HEADING_LINE_PATTERN = /#{BLOCKQUOTE_MARKERS_PATTERN} {0,3}#{ATX_HEADING_MARKER_PATTERN}/
 
       # Placeholder that stands in for a protected code fragment; a code block's ends with `b`
       CODE_PLACEHOLDER_PATTERN = /\u0000(\d+)b?\u0000/
@@ -68,21 +68,27 @@ module LlmDocsBuilder
       # End of an HTML comment on an ATX heading line, or the end of that line
       HEADING_COMMENT_END_PATTERN = /-->|\n/
 
-      # Text before an HTML comment that starts an HTML block: indentation and blockquote or list markers
-      BLOCK_COMMENT_PREFIX_PATTERN = /\A(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*\z/
+      # Start of a line that starts an HTML block comment: indentation and blockquote or list markers, then `<!--`
+      BLOCK_COMMENT_LINE_PATTERN = /(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*<!--/
+
+      # Rest of a blank line
+      BLANK_LINE_PATTERN = /[ \t]*\r?\n/
 
       # Indentation of a line, after its list marker when it has one
-      CONTENT_INDENT_PATTERN = /\A[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?/
+      CONTENT_INDENT_PATTERN = /[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?/
+
+      # Byte of a tab
+      TAB_BYTE = "\t".ord
 
       # Indentation that makes a line a paragraph continuation rather than the start of a block
       CONTINUATION_INDENT = 4
 
       private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_MARKERS_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN,
-        :LIST_ITEM_PATTERN, :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :ATX_HEADING_PREFIX_PATTERN,
+        :LIST_ITEM_PATTERN, :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :ATX_HEADING_LINE_PATTERN,
         :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
         :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_BYTE,
         :COMMENT_END_PATTERN, :PARAGRAPH_END_LINE_PATTERN, :INLINE_COMMENT_END_PATTERN, :HEADING_COMMENT_END_PATTERN,
-        :BLOCK_COMMENT_PREFIX_PATTERN, :CONTENT_INDENT_PATTERN, :CONTINUATION_INDENT
+        :BLOCK_COMMENT_LINE_PATTERN, :BLANK_LINE_PATTERN, :CONTENT_INDENT_PATTERN, :TAB_BYTE, :CONTINUATION_INDENT
 
       private
 
@@ -129,6 +135,7 @@ module LlmDocsBuilder
       # @return [String] content without comments and with inline code spans replaced
       def remove_comments_and_replace_inline_code(text)
         scanner = StringScanner.new(text, fixed_anchor: true)
+        lines = StringScanner.new(text)
         out = +''
         copied = 0
         start_pattern = COMMENT_OR_BACKTICK_PATTERN
@@ -148,10 +155,9 @@ module LlmDocsBuilder
             block = false
             if start > line_end
               line_end = text.byteindex("\n", start) || text.bytesize
-              line_start = (text.byterindex("\n", start) || -1) + 1
-              prefix = text.byteslice(line_start, start - line_start)
-              heading = prefix.match?(ATX_HEADING_PREFIX_PATTERN)
-              block = block_comment?(text, line_start, prefix)
+              lines.pos = (text.byterindex("\n", start) || -1) + 1
+              heading = lines.match?(ATX_HEADING_LINE_PATTERN)
+              block = block_comment?(lines, start)
             end
             next if !block && start < plain_until
 
@@ -191,33 +197,41 @@ module LlmDocsBuilder
       # A comment indented four or more columns past the content of the line before it continues that line's
       # paragraph, as indented code cannot interrupt a paragraph. On the first line such a comment is indented code.
       #
-      # @param text [String] markdown content
-      # @param line_start [Integer] byte offset of the comment's line
-      # @param prefix [String] text before the comment's `<!--` on its line
+      # @param lines [StringScanner] scanner over the content, placed at the start of the comment's line
+      # @param start [Integer] byte offset of the comment's `<!--`
       # @return [Boolean] true when only indentation and blockquote or list markers precede it on its line and it
       #   is not indented four or more columns past the content of the line before it
-      def block_comment?(text, line_start, prefix)
-        return false unless prefix.match?(BLOCK_COMMENT_PREFIX_PATTERN)
+      def block_comment?(lines, start)
+        line_start = lines.pos
+        return false unless lines.match?(BLOCK_COMMENT_LINE_PATTERN) == start - line_start + 4
 
-        indent = indent_width(prefix.sub(BLOCKQUOTE_PREFIX_PATTERN, ''))
+        lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
+        indent = column_width(lines.string, lines.pos, start)
         return true if indent < CONTINUATION_INDENT
         return false if line_start.zero?
 
-        previous_start = (text.byterindex("\n", line_start - 2) || -1) + 1
-        previous = text.byteslice(previous_start, line_start - previous_start).sub(BLOCKQUOTE_PREFIX_PATTERN, '')
-        return true if previous.strip.empty?
+        lines.pos = (lines.string.byterindex("\n", line_start - 2) || -1) + 1
+        lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
+        return true if lines.match?(BLANK_LINE_PATTERN)
 
-        indent - indent_width(previous[CONTENT_INDENT_PATTERN]) < CONTINUATION_INDENT
+        content_start = lines.pos
+        lines.skip(CONTENT_INDENT_PATTERN)
+        indent - column_width(lines.string, content_start, lines.pos) < CONTINUATION_INDENT
       end
 
-      # Width of a line's leading text, with tabs advancing to the next multiple of four columns
+      # Width of text at the start of a line, with tabs advancing to the next multiple of four columns
       #
-      # @param whitespace [String] indentation, optionally with a list marker
-      # @return [Integer] column after it
-      def indent_width(whitespace)
-        whitespace.each_char.reduce(0) do |column, char|
-          char == "\t" ? column + CONTINUATION_INDENT - (column % CONTINUATION_INDENT) : column + 1
+      # @param text [String] markdown content
+      # @param from [Integer] byte offset where the text starts
+      # @param to [Integer] byte offset where the text ends
+      # @return [Integer] number of columns the text spans
+      def column_width(text, from, to)
+        column = 0
+        while from < to
+          column += text.getbyte(from) == TAB_BYTE ? CONTINUATION_INDENT - (column % CONTINUATION_INDENT) : 1
+          from += 1
         end
+        column
       end
 
       # Replace fenced and indented code blocks
