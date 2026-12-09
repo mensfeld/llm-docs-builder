@@ -152,12 +152,10 @@ module LlmDocsBuilder
 
             replacement = yield(text.byteslice(start, scanner.pos - start))
           else
-            block = false
             if start > line_end
-              line_end = text.byteindex("\n", start) || text.bytesize
-              lines.pos = (text.byterindex("\n", start) || -1) + 1
-              heading = lines.match?(ATX_HEADING_LINE_PATTERN)
-              block = block_comment?(lines, start)
+              line_end, heading, block = comment_line(lines, start)
+            else
+              block = false
             end
             next if !block && start < plain_until
 
@@ -190,6 +188,20 @@ module LlmDocsBuilder
         return unless scanner.skip_until(heading ? HEADING_COMMENT_END_PATTERN : INLINE_COMMENT_END_PATTERN)
 
         scanner.string.getbyte(scanner.pos - 1) == COMMENT_END_BYTE
+      end
+
+      # Classify the line of the first HTML comment on it
+      #
+      # @param lines [StringScanner] scanner over the content
+      # @param start [Integer] byte offset of the comment's `<!--`
+      # @return [Array(Integer, Boolean, Boolean)] byte offset of the line's end, whether the line is an ATX heading,
+      #   and whether the comment starts an HTML block
+      def comment_line(lines, start)
+        text = lines.string
+        line_end = text.byteindex("\n", start) || text.bytesize
+        lines.pos = (text.byterindex("\n", start) || -1) + 1
+
+        [line_end, lines.match?(ATX_HEADING_LINE_PATTERN), block_comment?(lines, start)]
       end
 
       # Check whether an HTML comment starts an HTML block rather than sitting inside a paragraph
