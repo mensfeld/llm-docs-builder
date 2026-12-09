@@ -531,6 +531,7 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
       {
         'a blank line with spaces and tabs' => "x <!-- a\n  \t \nb --> c\n",
+        'a blank line starting with a tab' => "x <!-- a\n\t \nb --> c\n",
         'a blank line in a blockquote' => "> x <!-- open\n>\n> later --> end\n",
         'a CRLF blank line' => "x <!-- open\r\n\r\nlater --> end\r\n"
       }.each do |name, content|

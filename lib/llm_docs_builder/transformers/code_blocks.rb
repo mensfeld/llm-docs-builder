@@ -62,8 +62,9 @@ module LlmDocsBuilder
         /#{BLOCKQUOTE_MARKERS_PATTERN} {0,3}(?:#{ATX_HEADING_MARKER_PATTERN}|<!--)|#{CODE_BLOCK_PLACEHOLDER_PATTERN}/
 
       # End of an inline HTML comment, or the blank line (one holding only `>` markers in a blockquote) or the line
-      # start of a paragraph-ending line that ends its paragraph first
-      INLINE_COMMENT_END_PATTERN = /-->|\n(?:[ \t>]*\r?\n|(?=#{PARAGRAPH_END_LINE_PATTERN}))/
+      # start of a paragraph-ending line that ends its paragraph first. The first-byte lookahead keeps the scan from
+      # trying both alternatives at every line break.
+      INLINE_COMMENT_END_PATTERN = /-->|\n(?=[ \t>#<\u0000\r\n])(?:[ \t>]*\r?\n|(?=#{PARAGRAPH_END_LINE_PATTERN}))/
 
       # End of an HTML comment on an ATX heading line, or the end of that line
       HEADING_COMMENT_END_PATTERN = /-->|\n/
