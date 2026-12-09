@@ -75,8 +75,11 @@ module LlmDocsBuilder
       # Rest of a blank line
       BLANK_LINE_PATTERN = /[ \t]*\r?\n/
 
-      # Indentation of a line, after its list marker when it has one
-      CONTENT_INDENT_PATTERN = /[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?/
+      # Indentation at the start of a line
+      INDENT_PATTERN = /[ \t]*/
+
+      # List item marker and the spaces after it, up to the item's content
+      LIST_MARKER_PATTERN = /(?:[-+*]|\d{1,9}[.)])[ \t]+/
 
       # Byte of a tab
       TAB_BYTE = "\t".ord
@@ -89,7 +92,8 @@ module LlmDocsBuilder
         :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
         :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_BYTE,
         :COMMENT_END_PATTERN, :PARAGRAPH_END_LINE_PATTERN, :INLINE_COMMENT_END_PATTERN, :HEADING_COMMENT_END_PATTERN,
-        :BLOCK_COMMENT_LINE_PATTERN, :BLANK_LINE_PATTERN, :CONTENT_INDENT_PATTERN, :TAB_BYTE, :CONTINUATION_INDENT
+        :BLOCK_COMMENT_LINE_PATTERN, :BLANK_LINE_PATTERN, :INDENT_PATTERN,
+        :LIST_MARKER_PATTERN, :TAB_BYTE, :CONTINUATION_INDENT
 
       private
 
@@ -206,13 +210,14 @@ module LlmDocsBuilder
 
       # Check whether an HTML comment starts an HTML block rather than sitting inside a paragraph
       #
-      # A comment indented four or more columns past the content of the line before it continues that line's
-      # paragraph, as indented code cannot interrupt a paragraph. On the first line such a comment is indented code.
+      # A comment indented four or more columns past the content column of its container (the list item holding
+      # its line, or the line start) is a paragraph continuation or indented code, as indented code cannot
+      # interrupt a paragraph. On the first line such a comment is indented code.
       #
       # @param lines [StringScanner] scanner over the content, placed at the start of the comment's line
       # @param start [Integer] byte offset of the comment's `<!--`
       # @return [Boolean] true when only indentation and blockquote or list markers precede it on its line and it
-      #   is not indented four or more columns past the content of the line before it
+      #   is not indented four or more columns past its container's content column
       def block_comment?(lines, start)
         line_start = lines.pos
         return false unless lines.match?(BLOCK_COMMENT_LINE_PATTERN) == start - line_start + 4
@@ -220,15 +225,46 @@ module LlmDocsBuilder
         lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
         indent = column_width(lines.string, lines.pos, start)
         return true if indent < CONTINUATION_INDENT
-        return false if line_start.zero?
 
-        lines.pos = (lines.string.byterindex("\n", line_start - 2) || -1) + 1
-        lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
-        return true if lines.match?(BLANK_LINE_PATTERN)
+        indent - container_column(lines, line_start, indent) < CONTINUATION_INDENT
+      end
 
-        content_start = lines.pos
-        lines.skip(CONTENT_INDENT_PATTERN)
-        indent - column_width(lines.string, content_start, lines.pos) < CONTINUATION_INDENT
+      # Content column of the list item that holds a line, found by reading the lines above it
+      #
+      # A line belongs to the nearest list item above it unless a blank line comes between them and a paragraph
+      # below that blank line starts left of the item's content column.
+      #
+      # @param lines [StringScanner] scanner over the content
+      # @param line_start [Integer] byte offset of the line
+      # @param indent [Integer] indentation of that line, in columns
+      # @return [Integer] content column of the list item, or 0 outside lists
+      def container_column(lines, line_start, indent)
+        text = lines.string
+        below = indent
+        limit = nil
+
+        while line_start.positive?
+          line_start = line_start > 1 ? (text.byterindex("\n", line_start - 2) || -1) + 1 : 0
+          lines.pos = line_start
+          lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
+
+          if lines.match?(BLANK_LINE_PATTERN)
+            limit = limit ? [limit, below].min : below
+            return 0 if limit.zero?
+
+            next
+          end
+
+          content_start = lines.pos
+          lines.skip(INDENT_PATTERN)
+          below = column_width(text, content_start, lines.pos)
+          next unless lines.skip(LIST_MARKER_PATTERN)
+
+          column = column_width(text, content_start, lines.pos)
+          return column if limit.nil? || column <= limit
+        end
+
+        0
       end
 
       # Width of text at the start of a line, with tabs advancing to the next multiple of four columns

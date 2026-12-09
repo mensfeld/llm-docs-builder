@@ -624,7 +624,12 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'four spaces' => "x\n    <!-- a\n\nb -->\nc\n",
         'a tab' => "x\n\t<!-- a\n\nb -->\nc\n",
         'four spaces in a blockquote' => "> x\n>     <!-- a\n>\n> b -->\n",
-        'four spaces past a list item' => "- x\n      <!-- a\n\n  b -->\n"
+        'four spaces past a list item' => "- x\n      <!-- a\n\n  b -->\n",
+        'four spaces after an indented line' => "x\n  y\n    <!-- c\n\nd -->\ne\n",
+        'four spaces after a line indented one space' => " para\n    <!-- c\n\nd -->\ne\n",
+        'five spaces after a line indented two spaces' => "  para\n     <!-- c\n\nd -->\ne\n",
+        'four spaces past an indented list item continuation' => "- item\n    more\n      <!-- c\n\nd -->\ne\n",
+        'four spaces past a closed list' => "- a\n\nfoo\n\n  p\n    <!-- c\n\nd -->\ne\n"
       }.each do |name, content|
         it "keeps a comment on a paragraph continuation line indented #{name} as inline text" do
           result = transformer.transform(content, remove_comments: true)
@@ -655,6 +660,26 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq(content)
       end
 
+      {
+        'past a list marker on the second line after an empty first line' => "\n-     <!-- a\n\nb -->\n\n  - c",
+        'past a list marker on the first line before a nested list' => "-     <!-- a\n\nb -->\n\n  - c\n",
+        'after a blank line in a list item' => "- x\n\n      <!-- c\n\nd -->\ne\n"
+      }.each do |name, content|
+        it "keeps a comment indented as code #{name} as text" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      it 'does not end an unclosed inline comment at a fence in a list item with a wide marker' do
+        content = "1.  x <!-- a\n    ```\n    code\n    ```\n    later --> end\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
       it 'keeps a comment indented four spaces past a list marker on the first line as text' do
         content = "-     <!-- a\n\nb -->\n\nc\n"
 
@@ -668,7 +693,12 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'after a blank line in a list item' => ["- x\n\n    <!-- a\n\nb -->\nc\n", "- x\n\n    \nc\n"],
         'after a line of spaces in a list item' => ["- x\n \n     <!-- a\n\n  b -->\n", "- x\n \n     \n"],
         'with a tab in a list item' => ["- x\n   \t<!-- a\n\nb -->\nc\n", "- x\n   \t\nc\n"],
-        'in a list item in a blockquote' => ["> - x\n>     <!-- a\n>\n> b -->\nc\n", "> - x\n>     \nc\n"]
+        'in a list item in a blockquote' => ["> - x\n>     <!-- a\n>\n> b -->\nc\n", "> - x\n>     \nc\n"],
+        'after a lazy continuation line' => ["- item\nlazy\n    <!-- c\n\nd -->\ne\n", "- item\nlazy\n    \ne\n"],
+        'in a later paragraph of a list item' => ["- a\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n\n  para\n    \ne\n"],
+        'in a later paragraph after a nested list' => [
+          "- a\n  - b\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n  - b\n\n  para\n    \ne\n"
+        ]
       }.each do |name, (content, expected)|
         it "removes a comment indented four spaces #{name} as a block comment" do
           result = transformer.transform(content, remove_comments: true)
