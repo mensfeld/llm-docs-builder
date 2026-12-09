@@ -12,8 +12,9 @@ module LlmDocsBuilder
       # Opening line of a fenced code block
       FENCE_OPENING_PATTERN = /\A[ \t]*(`{3,}|~{3,})/
 
-      # Blockquote markers
-      BLOCKQUOTE_MARKERS_PATTERN = /(?: {0,3}> ?)*/
+      # Blockquote markers, matched atomically: a shorter run leaves a `>` that no pattern after them can start
+      # with, and trying each one on every quoted line is slow
+      BLOCKQUOTE_MARKERS_PATTERN = /(?>(?: {0,3}> ?)*)/
 
       # Blockquote markers at the start of a line
       BLOCKQUOTE_PREFIX_PATTERN = /\A#{BLOCKQUOTE_MARKERS_PATTERN}/
