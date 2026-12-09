@@ -542,6 +542,110 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       end
 
       {
+        'an ATX heading' => "x <!-- open\n# Head\nlater --> end\n",
+        'an ATX heading indented three spaces' => "x <!-- open\n   # Head\nlater --> end\n",
+        'an empty ATX heading' => "x <!-- open\n#\nlater --> end\n",
+        'an ATX heading in a blockquote' => "> x <!-- open\n> # Head\n> later --> end\n",
+        'an ATX heading with CRLF line endings' => "x <!-- open\r\n# Head\r\nlater --> end\r\n",
+        'a backtick fence' => "x <!-- open\n```\ncode\n```\nlater --> end\n",
+        'a tilde fence' => "x <!-- open\n~~~\ncode\n~~~\nlater --> end\n",
+        'a fence in a blockquote' => "> x <!-- open\n> ```\n> code\n> ```\n> later --> end\n"
+      }.each do |name, content|
+        it "does not end an unclosed inline comment after #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      {
+        'closed on its own line' => ["x <!-- a\n<!-- b -->\nc\n", "x <!-- a\n\nc\n"],
+        'closed on a later line' => ["x <!-- a\n<!-- b\nc -->\nd\n", "x <!-- a\n\nd\n"],
+        'indented three spaces' => ["x <!-- a\n   <!-- b -->\nc\n", "x <!-- a\n   \nc\n"],
+        'in a blockquote' => ["> x <!-- a\n> <!-- b -->\n> c\n", "> x <!-- a\n> \n> c\n"]
+      }.each do |name, (content, expected)|
+        it "does not end an unclosed inline comment at a block comment #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(expected)
+        end
+      end
+
+      it 'keeps inline code after an unclosed inline comment and a heading' do
+        content = "x <!-- open\n# Head\nSee `<!-- in code -->` here.\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'ends an inline comment at a heading-like line indented four spaces' do
+        result = transformer.transform("x <!-- a\n    # H\nb --> c\n", remove_comments: true)
+
+        expect(result).to eq("x  c\n")
+      end
+
+      it 'ends an inline comment at a hash not followed by a space' do
+        result = transformer.transform("x <!-- a\n#b --> c\n", remove_comments: true)
+
+        expect(result).to eq("x  c\n")
+      end
+
+      it 'does not end an unclosed comment on a heading line on the next line' do
+        content = "# Head <!-- a\nb --> c\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'does not end an unclosed comment on a blockquote heading line on the next line' do
+        content = "> ## Head <!-- a\n> b --> c\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'removes a comment closed on its heading line' do
+        result = transformer.transform("# Head <!-- a --> b <!-- c\nd --> e\n", remove_comments: true)
+
+        expect(result).to eq("# Head  b <!-- c\nd --> e\n")
+      end
+
+      {
+        'four spaces' => "x\n    <!-- a\n\nb -->\nc\n",
+        'a tab' => "x\n\t<!-- a\n\nb -->\nc\n",
+        'four spaces in a blockquote' => "> x\n>     <!-- a\n>\n> b -->\n",
+        'four spaces past a list item' => "- x\n      <!-- a\n\n  b -->\n"
+      }.each do |name, content|
+        it "keeps a comment on a paragraph continuation line indented #{name} as inline text" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      it 'keeps a comment indented four spaces past a list marker on the first line as text' do
+        content = "-     <!-- a\n\nb -->\n\nc\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      {
+        'in a list item' => ["- x\n    <!-- a\n\nb -->\nc\n", "- x\n    \nc\n"],
+        'after a blank line in a list item' => ["- x\n\n    <!-- a\n\nb -->\nc\n", "- x\n\n    \nc\n"]
+      }.each do |name, (content, expected)|
+        it "removes a comment indented four spaces #{name} as a block comment" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(expected)
+        end
+      end
+
+      {
         'in a blockquote' => "> Type <!-- open.\n>\n> Write `<!-- note -->` here.\n",
         'with CRLF line endings' => "Type <!-- open.\r\n\r\nWrite `<!-- note -->` here.\r\n"
       }.each do |name, content|

@@ -12,14 +12,23 @@ module LlmDocsBuilder
       # Opening line of a fenced code block
       FENCE_OPENING_PATTERN = /\A[ \t]*(`{3,}|~{3,})/
 
+      # Blockquote markers
+      BLOCKQUOTE_MARKERS_PATTERN = /(?: {0,3}> ?)*/
+
       # Blockquote markers at the start of a line
-      BLOCKQUOTE_PREFIX_PATTERN = /\A(?: {0,3}> ?)*/
+      BLOCKQUOTE_PREFIX_PATTERN = /\A#{BLOCKQUOTE_MARKERS_PATTERN}/
 
       # Line that starts a list item
       LIST_ITEM_PATTERN = /\A {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|\s*\z)/
 
+      # Opening sequence of an ATX heading
+      ATX_HEADING_MARKER_PATTERN = /\#{1,6}(?=\s|\z)/
+
       # ATX heading line
-      ATX_HEADING_PATTERN = /\A\#{1,6}(?:[ \t]|\s*\z)/
+      ATX_HEADING_PATTERN = /\A#{ATX_HEADING_MARKER_PATTERN}/
+
+      # Text before an HTML comment on an ATX heading line
+      ATX_HEADING_PREFIX_PATTERN = /\A#{BLOCKQUOTE_MARKERS_PATTERN} {0,3}#{ATX_HEADING_MARKER_PATTERN}/
 
       # Placeholder that stands in for a protected code fragment; a code block's ends with `b`
       CODE_PLACEHOLDER_PATTERN = /\u0000(\d+)b?\u0000/
@@ -48,24 +57,32 @@ module LlmDocsBuilder
       # End of an HTML comment
       COMMENT_END_PATTERN = /-->/
 
-      # End of an inline HTML comment, or the blank line (one holding only `>` markers in a blockquote) that ends its
-      # paragraph first
-      INLINE_COMMENT_END_PATTERN = /-->|\n[ \t>]*\r?\n/
+      # Start of a line that ends the paragraph before it: an ATX heading, an HTML block comment or a code block
+      PARAGRAPH_END_LINE_PATTERN =
+        /#{BLOCKQUOTE_MARKERS_PATTERN} {0,3}(?:#{ATX_HEADING_MARKER_PATTERN}|<!--)|#{CODE_BLOCK_PLACEHOLDER_PATTERN}/
+
+      # End of an inline HTML comment, or the blank line (one holding only `>` markers in a blockquote) or the line
+      # start of a paragraph-ending line that ends its paragraph first
+      INLINE_COMMENT_END_PATTERN = /-->|\n(?:[ \t>]*\r?\n|(?=#{PARAGRAPH_END_LINE_PATTERN}))/
+
+      # End of an HTML comment on an ATX heading line, or the end of that line
+      HEADING_COMMENT_END_PATTERN = /-->|\n/
 
       # Text before an HTML comment that starts an HTML block: indentation and blockquote or list markers
       BLOCK_COMMENT_PREFIX_PATTERN = /\A(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*\z/
 
-      # Bytes that text before an HTML block comment can hold
-      BLOCK_COMMENT_PREFIX_BYTES = " \t>-+*.)0123456789".bytes.freeze
+      # Indentation of a line, after its list marker when it has one
+      CONTENT_INDENT_PATTERN = /\A[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?/
 
-      # Byte of a line break
-      NEWLINE_BYTE = "\n".ord
+      # Indentation that makes a line a paragraph continuation rather than the start of a block
+      CONTINUATION_INDENT = 4
 
-      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_ITEM_PATTERN, :ATX_HEADING_PATTERN,
+      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_MARKERS_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN,
+        :LIST_ITEM_PATTERN, :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :ATX_HEADING_PREFIX_PATTERN,
         :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
         :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_BYTE,
-        :COMMENT_END_PATTERN, :INLINE_COMMENT_END_PATTERN, :BLOCK_COMMENT_PREFIX_PATTERN,
-        :BLOCK_COMMENT_PREFIX_BYTES, :NEWLINE_BYTE
+        :COMMENT_END_PATTERN, :PARAGRAPH_END_LINE_PATTERN, :INLINE_COMMENT_END_PATTERN, :HEADING_COMMENT_END_PATTERN,
+        :BLOCK_COMMENT_PREFIX_PATTERN, :CONTENT_INDENT_PATTERN, :CONTINUATION_INDENT
 
       private
 
@@ -100,8 +117,9 @@ module LlmDocsBuilder
       # Remove HTML comments and replace inline code spans, each hiding the markers of the other inside it
       #
       # Scans once. A comment that starts an HTML block (its line holds only indentation and blockquote or list
-      # markers before it) ends at the first `-->`. An inline comment ends there only when no blank line comes
-      # first: otherwise its `<!--` is text, like every other inline `<!--` up to that blank line. Only the first
+      # markers before it) ends at the first `-->`. An inline comment ends there only when its paragraph does not end
+      # first, at a blank line, an ATX heading, a line starting an HTML comment or a code block, or at the end of its
+      # line on a heading: otherwise its `<!--` is text, like every other inline `<!--` up to that end. Only the first
       # `<!--` on a line can start a block, as the text before any later one holds a `<`. A comment with no end ends
       # the search for comments, as no later `<!--` can be closed either.
       #
@@ -116,6 +134,7 @@ module LlmDocsBuilder
         start_pattern = COMMENT_OR_BACKTICK_PATTERN
         plain_until = 0
         line_end = -1
+        heading = false
 
         while scanner.skip_until(start_pattern)
           start = scanner.pos - scanner.matched_size
@@ -126,12 +145,17 @@ module LlmDocsBuilder
 
             replacement = yield(text.byteslice(start, scanner.pos - start))
           else
-            first_on_line = start > line_end
-            line_end = text.byteindex("\n", start) || text.bytesize if first_on_line
-            block = first_on_line && block_comment?(text, start)
+            block = false
+            if start > line_end
+              line_end = text.byteindex("\n", start) || text.bytesize
+              line_start = (text.byterindex("\n", start) || -1) + 1
+              prefix = text.byteslice(line_start, start - line_start)
+              heading = prefix.match?(ATX_HEADING_PREFIX_PATTERN)
+              block = block_comment?(text, line_start, prefix)
+            end
             next if !block && start < plain_until
 
-            case skip_comment(scanner, block)
+            case skip_comment(scanner, block, heading)
             when nil then next start_pattern = BACKTICK_PATTERN
             when false
               plain_until = scanner.pos
@@ -152,29 +176,48 @@ module LlmDocsBuilder
       #
       # @param scanner [StringScanner] scanner placed right after the comment's `<!--`
       # @param block [Boolean] whether the comment starts an HTML block, so that blank lines do not end it
+      # @param heading [Boolean] whether the comment is on an ATX heading line, so that its line end ends it
       # @return [Boolean, nil] true when the scanner is past the comment's `-->`, false when it is past the blank
-      #   line that ends the paragraph first, nil when the comment has no end
-      def skip_comment(scanner, block)
+      #   line or at the line that ends the paragraph first, nil when the comment has no end
+      def skip_comment(scanner, block, heading)
         return scanner.skip_until(COMMENT_END_PATTERN) && true if block
-        return unless scanner.skip_until(INLINE_COMMENT_END_PATTERN)
+        return unless scanner.skip_until(heading ? HEADING_COMMENT_END_PATTERN : INLINE_COMMENT_END_PATTERN)
 
         scanner.string.getbyte(scanner.pos - 1) == COMMENT_END_BYTE
       end
 
       # Check whether an HTML comment starts an HTML block rather than sitting inside a paragraph
       #
+      # A comment indented four or more columns past the content of the line before it continues that line's
+      # paragraph, as indented code cannot interrupt a paragraph. On the first line such a comment is indented code.
+      #
       # @param text [String] markdown content
-      # @param start [Integer] byte offset of the comment's `<!--`
-      # @return [Boolean] true when only indentation and blockquote or list markers precede it on its line
-      def block_comment?(text, start)
-        line_start = start
-        while line_start.positive? && (byte = text.getbyte(line_start - 1)) != NEWLINE_BYTE
-          return false unless BLOCK_COMMENT_PREFIX_BYTES.include?(byte)
+      # @param line_start [Integer] byte offset of the comment's line
+      # @param prefix [String] text before the comment's `<!--` on its line
+      # @return [Boolean] true when only indentation and blockquote or list markers precede it on its line and it
+      #   is not indented four or more columns past the content of the line before it
+      def block_comment?(text, line_start, prefix)
+        return false unless prefix.match?(BLOCK_COMMENT_PREFIX_PATTERN)
 
-          line_start -= 1
+        indent = indent_width(prefix.sub(BLOCKQUOTE_PREFIX_PATTERN, ''))
+        return true if indent < CONTINUATION_INDENT
+        return false if line_start.zero?
+
+        previous_start = (text.byterindex("\n", line_start - 2) || -1) + 1
+        previous = text.byteslice(previous_start, line_start - previous_start).sub(BLOCKQUOTE_PREFIX_PATTERN, '')
+        return true if previous.strip.empty?
+
+        indent - indent_width(previous[CONTENT_INDENT_PATTERN]) < CONTINUATION_INDENT
+      end
+
+      # Width of a line's leading text, with tabs advancing to the next multiple of four columns
+      #
+      # @param whitespace [String] indentation, optionally with a list marker
+      # @return [Integer] column after it
+      def indent_width(whitespace)
+        whitespace.each_char.reduce(0) do |column, char|
+          char == "\t" ? column + CONTINUATION_INDENT - (column % CONTINUATION_INDENT) : column + 1
         end
-
-        text.byteslice(line_start, start - line_start).match?(BLOCK_COMMENT_PREFIX_PATTERN)
       end
 
       # Replace fenced and indented code blocks
