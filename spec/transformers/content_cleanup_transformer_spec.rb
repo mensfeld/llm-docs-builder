@@ -495,6 +495,20 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("#{lines}\n\n")
       end
 
+      it 'scans comments indented past list items in linear time' do
+        block = " - item\n      <!-- c -->\n\n  p\n      <!-- d -->\n\n"
+        times = [2000, 8000].map do |count|
+          content = block * count
+          Array.new(3) do
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            transformer.transform(content, remove_comments: true)
+            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+          end.min
+        end
+
+        expect(times[1] / times[0]).to be < 8
+      end
+
       it 'scans many comments on one line in linear time' do
         line = "#{'x <!-- c --> ' * 256_000}<!-- open\n"
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -631,6 +645,7 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'four spaces past an indented list item continuation' => "- item\n    more\n      <!-- c\n\nd -->\ne\n",
         'four spaces past a closed list' => "- a\n\nfoo\n\n  p\n    <!-- c\n\nd -->\ne\n",
         'four spaces past a list closed by a line indented one space' => "- a\n\n y\n    <!-- c\n\nd -->\ne\n",
+        'five spaces past a list whose last item is closed' => "- a\n - c\n\n  p\n     <!-- x\n\ny -->\nz\n",
         'four spaces past a list closed below its indented code' =>
           "- a\n\n      x\n\n y\n    <!-- c\n\nd -->\ne\n"
       }.each do |name, content|
@@ -666,13 +681,26 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       {
         'past a list marker on the second line after an empty first line' => "\n-     <!-- a\n\nb -->\n\n  - c",
         'past a list marker on the first line before a nested list' => "-     <!-- a\n\nb -->\n\n  - c\n",
-        'after a blank line in a list item' => "- x\n\n      <!-- c\n\nd -->\ne\n"
+        'after a blank line in a list item' => "- x\n\n      <!-- c\n\nd -->\ne\n",
+        'after a blank line that closes a list with a wide marker' => "-    x\n\n    <!-- c\n\nd -->\ne\n",
+        'past a list marker that interrupts a paragraph' => "x\n-     <!-- a\n\nb -->\nc\n",
+        'past a nested list marker' => "- a\n  x\n  -     <!-- b\n\nc -->\nd\n",
+        'after a blank line that closes a later list' => "- a\n\nq\n\n-    x\n\n    <!-- c\n\nd -->\ne\n",
+        'before a list' => "x\n    <!-- a\n\nb -->\n- y\n"
       }.each do |name, content|
         it "keeps a comment indented as code #{name} as text" do
           result = transformer.transform(content, remove_comments: true)
 
           expect(result).to eq(content)
         end
+      end
+
+      it 'keeps an indented comment as text below a list closed after an earlier indented comment' do
+        content = " - item\n      <!-- c\n\nx -->\n\n  p\n      <!-- d\n\ne -->\nf\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(" - item\n      \n\n  p\n      <!-- d\n\ne -->\nf\n")
       end
 
       it 'keeps an indented comment as text below a list that an earlier indented comment was in' do
@@ -715,8 +743,14 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'in a list item in a blockquote' => ["> - x\n>     <!-- a\n>\n> b -->\nc\n", "> - x\n>     \nc\n"],
         'after a lazy continuation line' => ["- item\nlazy\n    <!-- c\n\nd -->\ne\n", "- item\nlazy\n    \ne\n"],
         'in a second list item paragraph' => ["- a\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n\n  para\n    \ne\n"],
+        'after a blank line in a list item in a blockquote' => [
+          "> - x\n>\n>     <!-- a\n>\n> b -->\nc\n", "> - x\n>\n>     \nc\n"
+        ],
         'after two blank lines in a list item' => [
           "- a\n\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n\n\n  para\n    \ne\n"
+        ],
+        'in a list item that interrupts a paragraph after a closed list' => [
+          "- a\n\nq\n- b\n    <!-- c\n\nd -->\ne\n", "- a\n\nq\n- b\n    \ne\n"
         ],
         'after a wide list marker' => ["-   x\n      <!-- c\n\nd -->\ne\n", "-   x\n      \ne\n"],
         'in a later paragraph after a nested list' => [
