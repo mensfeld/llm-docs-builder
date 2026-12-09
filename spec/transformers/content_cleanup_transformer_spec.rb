@@ -693,7 +693,10 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           "> - item\n> # H\n> para\n>     <!-- c\n>\n> d -->\ne\n",
         'after a heading in a list item' => "- item\n  # H\npara\n    <!-- c\n\nd -->\ne\n",
         'after a fence in a list item' => "- item\n  ```\n  x\n  ```\npara\n    <!-- c\n\nd -->\ne\n",
-        'past a list item that holds a heading' => "- item\n  # H\n  para\n      <!-- c\n\nd -->\ne\n"
+        'past a list item that holds a heading' => "- item\n  # H\n  para\n      <!-- c\n\nd -->\ne\n",
+        'after a fence that closes a list before a paragraph line' =>
+          "- item\n```\nx\n```\n  p\n    <!-- c\n\nd -->\ne\n",
+        'after a heading that closes a list before a paragraph line' => "- item\n# H\n  p\n    <!-- c\n\nd -->\ne\n"
       }.each do |name, content|
         it "keeps a comment indented as code #{name} as text" do
           result = transformer.transform(content, remove_comments: true)
@@ -750,6 +753,26 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'in a list item in a blockquote' => ["> - x\n>     <!-- a\n>\n> b -->\nc\n", "> - x\n>     \nc\n"],
         'after a lazy continuation line' => ["- item\nlazy\n    <!-- c\n\nd -->\ne\n", "- item\nlazy\n    \ne\n"],
         'in a second list item paragraph' => ["- a\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n\n  para\n    \ne\n"],
+        'after a fence in a nested list item' => [
+          "- a\n  - b\n    ```\n    x\n    ```\n    <!-- c\n\nd -->\ne\n",
+          "- a\n  - b\n    ```\n    x\n    ```\n    \ne\n"
+        ],
+        'after a fence and a paragraph line in an ordered list item' => [
+          "1. Step\n   ```\n   x\n   ```\n   more\n    <!-- c\n\nd -->\ne\n",
+          "1. Step\n   ```\n   x\n   ```\n   more\n    \ne\n"
+        ],
+        'after a fence in a list item' => [
+          "- a\n  ```\n  x\n  ```\n    <!-- c\n\nd -->\ne\n", "- a\n  ```\n  x\n  ```\n    \ne\n"
+        ],
+        'after a fence and a paragraph line in a list item' => [
+          "- a\n  ```\n  x\n  ```\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n  ```\n  x\n  ```\n  para\n    \ne\n"
+        ],
+        'after a fence in a list item in a blockquote' => [
+          "> - a\n>   ```\n>   x\n>   ```\n>     <!-- c\n>\n> d -->\ne\n", "> - a\n>   ```\n>   x\n>   ```\n>     \ne\n"
+        ],
+        'after a tab-indented fence in a list item' => [
+          "- a\n\n\t```\n\tx\n\t```\n    <!-- c\n\nd -->\ne\n", "- a\n\n\t```\n\tx\n\t```\n    \ne\n"
+        ],
         'after a comment line that closes a list' => [
           "- item\n<!-- z -->\npara\n    <!-- c\n\nd -->\ne\n", "- item\n\npara\n    <!-- c\n\nd -->\ne\n"
         ],

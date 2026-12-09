@@ -37,6 +37,12 @@ module LlmDocsBuilder
       # Placeholder standing in for a protected code block, the one carrying the `b` marker
       CODE_BLOCK_PLACEHOLDER_PATTERN = /\u0000\d+b\u0000/
 
+      # First character that is not a space or a tab
+      NON_BLANK_PATTERN = /[^ \t]/
+
+      # Index in a code block placeholder that starts a line
+      CODE_BLOCK_INDEX_PATTERN = /\u0000(\d+)(?=b\u0000)/
+
       # Placeholder standing in for protected inline code, the one without a marker
       INLINE_CODE_PLACEHOLDER_PATTERN = /\u0000\d+\u0000/
 
@@ -99,7 +105,8 @@ module LlmDocsBuilder
 
       private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_MARKERS_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN,
         :LIST_ITEM_PATTERN, :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :ATX_HEADING_LINE_PATTERN,
-        :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
+        :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN, :CODE_BLOCK_INDEX_PATTERN, :NON_BLANK_PATTERN,
+        :INLINE_CODE_PLACEHOLDER_PATTERN,
         :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_BYTE,
         :COMMENT_END_PATTERN, :PARAGRAPH_END_LINE_PATTERN, :INLINE_COMMENT_END_PATTERN, :HEADING_COMMENT_END_PATTERN,
         :BLOCK_COMMENT_LINE_PATTERN, :BLANK_LINE_PATTERN, :INDENT_PATTERN,
@@ -124,11 +131,13 @@ module LlmDocsBuilder
           "\u0000#{codes.size - 1}#{'b' if block}\u0000"
         end
 
+        code_blocks = []
         text = replace_code_blocks(content) do |code|
+          code_blocks[codes.size] = code if remove_comments
           protect.call(block_code ? block_code.call(code) : code, block: true)
         end
         text = if remove_comments
-                 remove_comments_and_replace_inline_code(text) { |span| protect.call(span) }
+                 remove_comments_and_replace_inline_code(text, code_blocks) { |span| protect.call(span) }
                else
                  text.gsub(INLINE_CODE_PATTERN) { protect.call(::Regexp.last_match(0)) }
                end
@@ -146,10 +155,12 @@ module LlmDocsBuilder
       # the search for comments, as no later `<!--` can be closed either.
       #
       # @param text [String] markdown content
+      # @param code_blocks [Array<String>] original code blocks by placeholder index, as a code block's placeholder
+      #   starts its line where the block's first line may have been indented
       # @yieldparam span [String] inline code span
       # @yieldreturn [String] replacement for the span
       # @return [String] content without comments and with inline code spans replaced
-      def remove_comments_and_replace_inline_code(text)
+      def remove_comments_and_replace_inline_code(text, code_blocks)
         scanner = StringScanner.new(text, fixed_anchor: true)
         lines = StringScanner.new(text)
         lists = [0, true, -1]
@@ -170,7 +181,7 @@ module LlmDocsBuilder
           else
             if start > line_end
               line_end = text.byteindex("\n", start) || text.bytesize
-              kind = comment_kind(lines, start, lists)
+              kind = comment_kind(lines, start, lists, code_blocks)
             elsif kind == :block
               kind = :inline
             end
@@ -212,13 +223,14 @@ module LlmDocsBuilder
       # @param lines [StringScanner] scanner over the content
       # @param start [Integer] byte offset of the comment's `<!--`
       # @param lists [Array] list state, see {#container_column}
+      # @param code_blocks [Array<String>] original code blocks, see {#remove_comments_and_replace_inline_code}
       # @return [Symbol] `:block` when the comment starts an HTML block, `:heading` when its line is an ATX heading,
       #   `:inline` otherwise
-      def comment_kind(lines, start, lists)
+      def comment_kind(lines, start, lists, code_blocks)
         lines.pos = (lines.string.byterindex("\n", start) || -1) + 1
         return :heading if lines.match?(ATX_HEADING_LINE_PATTERN)
 
-        block_comment?(lines, start, lists) ? :block : :inline
+        block_comment?(lines, start, lists, code_blocks) ? :block : :inline
       end
 
       # Check whether an HTML comment starts an HTML block rather than sitting inside a paragraph
@@ -230,9 +242,10 @@ module LlmDocsBuilder
       # @param lines [StringScanner] scanner over the content, placed at the start of the comment's line
       # @param start [Integer] byte offset of the comment's `<!--`
       # @param lists [Array] list state, see {#container_column}
+      # @param code_blocks [Array<String>] original code blocks, see {#remove_comments_and_replace_inline_code}
       # @return [Boolean] true when only indentation and blockquote or list markers precede it on its line and it
       #   is not indented four or more columns past its container's content column
-      def block_comment?(lines, start, lists)
+      def block_comment?(lines, start, lists, code_blocks)
         line_start = lines.pos
         return false unless lines.match?(BLOCK_COMMENT_LINE_PATTERN) == start - line_start + 4
 
@@ -240,7 +253,7 @@ module LlmDocsBuilder
         indent = column_width(lines.string, lines.pos, start)
         return true if indent < CONTINUATION_INDENT
 
-        indent - container_column(lines, line_start, lists) < CONTINUATION_INDENT
+        indent - container_column(lines, line_start, lists, code_blocks) < CONTINUATION_INDENT
       end
 
       # Content column of the list item that holds a line
@@ -255,8 +268,9 @@ module LlmDocsBuilder
       # @param lists [Array] offset of the next line to read, whether a blank line or a paragraph end came before
       #   it (so no lazy line can follow), offset of the next line that starts a list item, then the content
       #   columns of the open list items, innermost last; updated by this call
+      # @param code_blocks [Array<String>] original code blocks, see {#remove_comments_and_replace_inline_code}
       # @return [Integer] content column of the innermost list item holding the line, or 0 outside lists
-      def container_column(lines, line_start, lists)
+      def container_column(lines, line_start, lists, code_blocks)
         text = lines.string
 
         while lists[0] < line_start
@@ -269,7 +283,12 @@ module LlmDocsBuilder
 
           paragraph_end = lines.match?(PARAGRAPH_END_LINE_PATTERN)
           lists[1] = true if paragraph_end
-          read_list_line(lines, lists)
+          if paragraph_end && lines.scan(CODE_BLOCK_INDEX_PATTERN)
+            column = code_column(code_blocks[lines[1].to_i])
+            lists.pop while lists.size > 3 && lists.last > column
+          else
+            read_list_line(lines, lists)
+          end
           lists[1] = !paragraph_end.nil?
         end
         return 0 if lists.size == 3
@@ -333,6 +352,16 @@ module LlmDocsBuilder
           from += 1
         end
         column
+      end
+
+      # Column of a code block's first line after its blockquote markers
+      #
+      # @param code [String] code block lines
+      # @return [Integer] column of the first non-blank character (a code block's first line has one), tabs to
+      #   the next multiple of four
+      def code_column(code)
+        quote = code[BLOCKQUOTE_PREFIX_PATTERN].bytesize
+        column_width(code, quote, code.byteindex(NON_BLANK_PATTERN, quote))
       end
 
       # Replace fenced and indented code blocks
