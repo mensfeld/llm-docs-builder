@@ -252,9 +252,9 @@ module LlmDocsBuilder
       #
       # @param lines [StringScanner] scanner over the content
       # @param line_start [Integer] byte offset of the line, not before the line of the previous call
-      # @param lists [Array] offset of the next line to read, whether a blank line came before it, offset of the
-      #   next line that starts a list item, then the content columns of the open list items, innermost last;
-      #   updated by this call
+      # @param lists [Array] offset of the next line to read, whether a blank line or a paragraph end came before
+      #   it (so no lazy line can follow), offset of the next line that starts a list item, then the content
+      #   columns of the open list items, innermost last; updated by this call
       # @return [Integer] content column of the innermost list item holding the line, or 0 outside lists
       def container_column(lines, line_start, lists)
         text = lines.string
@@ -267,8 +267,10 @@ module LlmDocsBuilder
           lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
           next lists[1] = true if lines.match?(BLANK_LINE_PATTERN)
 
+          paragraph_end = lines.match?(PARAGRAPH_END_LINE_PATTERN)
+          lists[1] = true if paragraph_end
           read_list_line(lines, lists)
-          lists[1] = false
+          lists[1] = !paragraph_end.nil?
         end
         return 0 if lists.size == 3
 

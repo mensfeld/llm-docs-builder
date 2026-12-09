@@ -686,7 +686,14 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'past a list marker that interrupts a paragraph' => "x\n-     <!-- a\n\nb -->\nc\n",
         'past a nested list marker' => "- a\n  x\n  -     <!-- b\n\nc -->\nd\n",
         'after a blank line that closes a later list' => "- a\n\nq\n\n-    x\n\n    <!-- c\n\nd -->\ne\n",
-        'before a list' => "x\n    <!-- a\n\nb -->\n- y\n"
+        'before a list' => "x\n    <!-- a\n\nb -->\n- y\n",
+        'after a heading that closes a list' => "- item\n# H\npara\n    <!-- c\n\nd -->\ne\n",
+        'after a fence that closes a list' => "- item\n```\ncode\n```\npara\n    <!-- c\n\nd -->\ne\n",
+        'after a heading that closes a list in a blockquote' =>
+          "> - item\n> # H\n> para\n>     <!-- c\n>\n> d -->\ne\n",
+        'after a heading in a list item' => "- item\n  # H\npara\n    <!-- c\n\nd -->\ne\n",
+        'after a fence in a list item' => "- item\n  ```\n  x\n  ```\npara\n    <!-- c\n\nd -->\ne\n",
+        'past a list item that holds a heading' => "- item\n  # H\n  para\n      <!-- c\n\nd -->\ne\n"
       }.each do |name, content|
         it "keeps a comment indented as code #{name} as text" do
           result = transformer.transform(content, remove_comments: true)
@@ -743,6 +750,9 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'in a list item in a blockquote' => ["> - x\n>     <!-- a\n>\n> b -->\nc\n", "> - x\n>     \nc\n"],
         'after a lazy continuation line' => ["- item\nlazy\n    <!-- c\n\nd -->\ne\n", "- item\nlazy\n    \ne\n"],
         'in a second list item paragraph' => ["- a\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n\n  para\n    \ne\n"],
+        'after a comment line that closes a list' => [
+          "- item\n<!-- z -->\npara\n    <!-- c\n\nd -->\ne\n", "- item\n\npara\n    <!-- c\n\nd -->\ne\n"
+        ],
         'after a blank line in a list item in a blockquote' => [
           "> - x\n>\n>     <!-- a\n>\n> b -->\nc\n", "> - x\n>\n>     \nc\n"
         ],
