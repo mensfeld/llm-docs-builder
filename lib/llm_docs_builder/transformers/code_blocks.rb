@@ -141,6 +141,7 @@ module LlmDocsBuilder
       def remove_comments_and_replace_inline_code(text)
         scanner = StringScanner.new(text, fixed_anchor: true)
         lines = StringScanner.new(text)
+        last_walk = [-1, 0]
         out = +''
         copied = 0
         start_pattern = COMMENT_OR_BACKTICK_PATTERN
@@ -158,7 +159,7 @@ module LlmDocsBuilder
           else
             if start > line_end
               line_end = text.byteindex("\n", start) || text.bytesize
-              kind = comment_kind(lines, start)
+              kind = comment_kind(lines, start, last_walk)
             elsif kind == :block
               kind = :inline
             end
@@ -178,7 +179,7 @@ module LlmDocsBuilder
           copied = scanner.pos
         end
 
-        out << text.byteslice(copied, text.bytesize - copied)
+        out << text.byteslice(copied..)
       end
 
       # Move the scanner past the end of an HTML comment that starts right before it
@@ -199,13 +200,14 @@ module LlmDocsBuilder
       #
       # @param lines [StringScanner] scanner over the content
       # @param start [Integer] byte offset of the comment's `<!--`
+      # @param last_walk [Array(Integer, Integer)] see {#container_column}
       # @return [Symbol] `:block` when the comment starts an HTML block, `:heading` when its line is an ATX heading,
       #   `:inline` otherwise
-      def comment_kind(lines, start)
+      def comment_kind(lines, start, last_walk)
         lines.pos = (lines.string.byterindex("\n", start) || -1) + 1
         return :heading if lines.match?(ATX_HEADING_LINE_PATTERN)
 
-        block_comment?(lines, start) ? :block : :inline
+        block_comment?(lines, start, last_walk) ? :block : :inline
       end
 
       # Check whether an HTML comment starts an HTML block rather than sitting inside a paragraph
@@ -216,9 +218,10 @@ module LlmDocsBuilder
       #
       # @param lines [StringScanner] scanner over the content, placed at the start of the comment's line
       # @param start [Integer] byte offset of the comment's `<!--`
+      # @param last_walk [Array(Integer, Integer)] see {#container_column}
       # @return [Boolean] true when only indentation and blockquote or list markers precede it on its line and it
       #   is not indented four or more columns past its container's content column
-      def block_comment?(lines, start)
+      def block_comment?(lines, start, last_walk)
         line_start = lines.pos
         return false unless lines.match?(BLOCK_COMMENT_LINE_PATTERN) == start - line_start + 4
 
@@ -226,22 +229,27 @@ module LlmDocsBuilder
         indent = column_width(lines.string, lines.pos, start)
         return true if indent < CONTINUATION_INDENT
 
-        indent - container_column(lines, line_start, indent) < CONTINUATION_INDENT
+        indent - container_column(lines, line_start, indent, last_walk) < CONTINUATION_INDENT
       end
 
       # Content column of the list item that holds a line, found by reading the lines above it
       #
       # A line belongs to the nearest list item above it unless a blank line comes between them and a paragraph
-      # below that blank line starts left of the item's content column.
+      # below that blank line starts left of the item's content column. Reaching the line of the previous walk, the
+      # walk reuses its result when it is within the limit set by the blank lines crossed since, which keeps a
+      # long list item with many such lines linear.
       #
       # @param lines [StringScanner] scanner over the content
       # @param line_start [Integer] byte offset of the line
       # @param indent [Integer] indentation of that line, in columns
+      # @param last_walk [Array(Integer, Integer)] line offset and result of the previous walk, updated by this one
       # @return [Integer] content column of the list item, or 0 outside lists
-      def container_column(lines, line_start, indent)
+      def container_column(lines, line_start, indent, last_walk)
         text = lines.string
+        first = line_start
         below = indent
         limit = nil
+        column = 0
 
         while line_start.positive?
           line_start = line_start > 1 ? (text.byterindex("\n", line_start - 2) || -1) + 1 : 0
@@ -250,7 +258,7 @@ module LlmDocsBuilder
 
           if lines.match?(BLANK_LINE_PATTERN)
             limit = limit ? [limit, below].min : below
-            return 0 if limit.zero?
+            break if limit.zero?
 
             next
           end
@@ -258,13 +266,20 @@ module LlmDocsBuilder
           content_start = lines.pos
           lines.skip(INDENT_PATTERN)
           below = column_width(text, content_start, lines.pos)
-          next unless lines.skip(LIST_MARKER_PATTERN)
+          if lines.skip(LIST_MARKER_PATTERN)
+            column = column_width(text, content_start, lines.pos)
+            break if limit.nil? || column <= limit
+          end
 
-          column = column_width(text, content_start, lines.pos)
-          return column if limit.nil? || column <= limit
+          column = 0
+          next unless line_start == last_walk[0]
+
+          cached = last_walk[1]
+          break column = cached if limit.nil? || cached <= limit
         end
 
-        0
+        last_walk[0] = first
+        last_walk[1] = column
       end
 
       # Width of text at the start of a line, with tabs advancing to the next multiple of four columns

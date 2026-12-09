@@ -675,6 +675,22 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         end
       end
 
+      it 'keeps an indented comment as text below a list that an earlier indented comment was in' do
+        content = "- a\n  x\n      <!-- c -->\n\n y\n    <!-- d\n\ne -->\nf\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n  x\n      \n\n y\n    <!-- d\n\ne -->\nf\n")
+      end
+
+      it 'removes an indented comment in the list item that an earlier indented comment was in' do
+        content = "- a\n\n  x\n      <!-- c -->\n\n  y\n    <!-- d\n\ne -->\nf\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n\n  x\n      \n\n  y\n    \nf\n")
+      end
+
       it 'does not end an unclosed inline comment at a fence in a list item with a wide marker' do
         content = "1.  x <!-- a\n    ```\n    code\n    ```\n    later --> end\n"
 
