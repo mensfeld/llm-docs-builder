@@ -502,6 +502,38 @@ RSpec.describe 'bulk-transform command' do
     MD
   end
 
+  it 'converts absolute .html URLs in emphasis or quotes' do
+    docs_dir = File.join(temp_dir, 'docs')
+    FileUtils.mkdir_p(docs_dir)
+
+    File.write(File.join(docs_dir, 'page.md'), <<~MD)
+      # Page
+
+      See **https://e.com/a.html**, _https://e.com/b.html_ and ~~https://e.com/c.html~~.
+      Use "https://e.com/d.html" or 'https://e.com/e.html'; |https://e.com/f.html|
+      Keep https://e.com/g.html_x and `"https://e.com/h.html"`.
+    MD
+
+    config_file = File.join(temp_dir, 'config.yml')
+    File.write(config_file, <<~YAML)
+      docs: #{docs_dir}
+      convert_urls: true
+    YAML
+
+    _, _stderr, status = run_cli('bulk-transform', '--config', config_file)
+
+    expect(status.success?).to be true
+
+    content = File.read(File.join(docs_dir, 'page.llm.md'))
+    expect(content).to eq(<<~MD.chomp)
+      # Page
+
+      See **https://e.com/a.md**, _https://e.com/b.md_ and ~~https://e.com/c.md~~.
+      Use "https://e.com/d.md" or 'https://e.com/e.md'; |https://e.com/f.md|
+      Keep https://e.com/g.html_x and `"https://e.com/h.html"`.
+    MD
+  end
+
   it 'skips excluded nested directories and hidden directories' do
     docs_dir = File.join(temp_dir, 'docs')
     FileUtils.mkdir_p(File.join(docs_dir, 'private', 'sub'))

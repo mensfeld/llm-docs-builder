@@ -221,7 +221,7 @@ module LlmDocsBuilder
       # @param convert_definitions [Boolean] whether to convert link reference definition targets
       # @return [String] content with converted URLs
       def convert_html_urls(content, convert_definitions: true)
-        result = content.gsub(%r{https?://[^\s<>?#]+?\.html?(?=[?#]|[.,;:!]*(?:[)>\]\s]|$))}) do |url|
+        result = content.gsub(%r{https?://[^\s<>?#]+?\.html?(?=[?#]|[.,;:!*_~]*(?:[)>\]\s"'|]|$))}) do |url|
           url.sub(/\.html?\z/, '.md')
         end
 
