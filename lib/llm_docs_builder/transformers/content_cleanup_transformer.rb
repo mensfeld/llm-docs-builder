@@ -108,8 +108,7 @@ module LlmDocsBuilder
       # @return [String] content without frontmatter
       def remove_frontmatter(content)
         content = content.sub(/\A---\s*$.*?^---\s*$/m, '')
-        content = content.sub(/\A\+\+\+\s*$.*?^\+\+\+\s*$/m, '')
-        content
+        content.sub(/\A\+\+\+\s*$.*?^\+\+\+\s*$/m, '')
       end
 
       # Remove badge images

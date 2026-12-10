@@ -288,7 +288,7 @@ module LlmDocsBuilder
         # Categorize docs by priority into sections
         sections = {
           'Documentation' => docs.select { |d| d[:priority] <= 3 },
-          'Examples' => docs.select { |d| d[:priority] >= 4 && d[:priority] <= 5 },
+          'Examples' => docs.select { |d| d[:priority].between?(4, 5) },
           'Optional' => docs.select { |d| d[:priority] >= 6 }
         }
 
@@ -395,17 +395,17 @@ module LlmDocsBuilder
     #
     # @return [Boolean] true if any transformation option is enabled
     def has_transformations?
-      [
-        :remove_comments,
-        :normalize_whitespace,
-        :remove_badges,
-        :remove_frontmatter,
-        :remove_code_examples,
-        :remove_images,
-        :simplify_links,
-        :remove_blockquotes,
-        :remove_stopwords,
-        :remove_duplicates
+      %i[
+        remove_comments
+        normalize_whitespace
+        remove_badges
+        remove_frontmatter
+        remove_code_examples
+        remove_images
+        simplify_links
+        remove_blockquotes
+        remove_stopwords
+        remove_duplicates
       ].any? { |opt| options[opt] }
     end
   end

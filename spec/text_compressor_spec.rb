@@ -163,7 +163,7 @@ RSpec.describe LlmDocsBuilder::TextCompressor do
 
         result = compressor.compress(content, remove_duplicates: true)
 
-        occurrences = result.scan(/This is important information/).length
+        occurrences = result.scan('This is important information').length
         expect(occurrences).to eq(1)
         expect(result).to include('Different content here')
       end
@@ -204,7 +204,7 @@ RSpec.describe LlmDocsBuilder::TextCompressor do
         expect(result).to include('# Title')
         expect(result).to include('## Section 1')
         expect(result).to include('## Section 2')
-        expect(result.scan(/Content here/).length).to eq(1)
+        expect(result.scan('Content here').length).to eq(1)
       end
 
       it 'handles empty paragraphs' do
@@ -218,7 +218,7 @@ RSpec.describe LlmDocsBuilder::TextCompressor do
 
         result = compressor.compress(content, remove_duplicates: true)
 
-        occurrences = result.scan(/Content 1/).length
+        occurrences = result.scan('Content 1').length
         expect(occurrences).to eq(1)
       end
 
@@ -331,12 +331,14 @@ RSpec.describe LlmDocsBuilder::TextCompressor do
           This is the second paragraph with the information.
         MD
 
-        result = compressor.compress(content,
+        result = compressor.compress(
+          content,
           remove_stopwords: true,
-          remove_duplicates: true)
+          remove_duplicates: true
+        )
 
         # Should remove duplicates
-        expect(result.scan(/first paragraph/).length).to eq(1)
+        expect(result.scan('first paragraph').length).to eq(1)
 
         # Should remove stopwords
         stopword_count = result.scan(/\bthe\b/i).length
@@ -371,9 +373,11 @@ RSpec.describe LlmDocsBuilder::TextCompressor do
     context 'with false values' do
       it 'does not apply transformations' do
         content = 'This is the test. This is the test.'
-        result = compressor.compress(content,
+        result = compressor.compress(
+          content,
           remove_stopwords: false,
-          remove_duplicates: false)
+          remove_duplicates: false
+        )
 
         expect(result).to eq(content)
       end

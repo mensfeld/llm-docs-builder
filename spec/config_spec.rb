@@ -81,11 +81,13 @@ RSpec.describe LlmDocsBuilder::Config do
     it 'preserves remote content, metadata, and nil docs overrides' do
       config = described_class.new
 
-      merged = config.merge_with_options({
-        content: '# Remote content',
-        source_url: 'https://example.com/doc.md',
-        docs: nil
-      })
+      merged = config.merge_with_options(
+        {
+          content: '# Remote content',
+          source_url: 'https://example.com/doc.md',
+          docs: nil
+        }
+      )
 
       expect(merged[:content]).to eq('# Remote content')
       expect(merged[:source_url]).to eq('https://example.com/doc.md')

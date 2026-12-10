@@ -123,7 +123,7 @@ module LlmDocsBuilder
       # Process each line
       content.split("\n").map do |line|
         # Skip markdown headers, lists, and links
-        if line.match?(/^#+\s/) || line.match?(/^[\*\-]\s/) || line.match?(/\[[^\]]+\]\([^)]+\)/)
+        if line.match?(/^#+\s/) || line.match?(/^[*-]\s/) || line.match?(/\[[^\]]+\]\([^)]+\)/)
           line
         else
           # Remove stopwords from regular text

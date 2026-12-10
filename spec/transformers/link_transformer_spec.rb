@@ -168,9 +168,11 @@ RSpec.describe LlmDocsBuilder::Transformers::LinkTransformer do
 
       it 'resolves ../ links from the source file directory' do
         content = '[Guide](../../guides/getting-started.md)'
-        result = transformer.transform(content,
+        result = transformer.transform(
+          content,
           base_url: 'https://example.com/docs',
-          source_path: 'docs/api/endpoints.md')
+          source_path: 'docs/api/endpoints.md'
+        )
 
         expect(result).to eq('[Guide](https://example.com/docs/guides/getting-started.md)')
       end
@@ -186,7 +188,9 @@ RSpec.describe LlmDocsBuilder::Transformers::LinkTransformer do
         content = '[A](./setup.md "Setup guide") [B](../index.md \'Home\')'
         result = transformer.transform(content, base_url: 'https://example.com', source_path: 'guides/intro.md')
 
-        expect(result).to eq('[A](https://example.com/guides/setup.md "Setup guide") [B](https://example.com/index.md \'Home\')')
+        expect(result).to eq(
+          '[A](https://example.com/guides/setup.md "Setup guide") [B](https://example.com/index.md \'Home\')'
+        )
       end
 
       it 'resolves targets with spaces from the source file directory' do
@@ -869,10 +873,12 @@ RSpec.describe LlmDocsBuilder::Transformers::LinkTransformer do
     context 'with multiple options combined' do
       it 'applies all transformations in order' do
         content = '[Click here to read more](./page.html)'
-        result = transformer.transform(content,
+        result = transformer.transform(
+          content,
           base_url: 'https://example.com',
           convert_urls: true,
-          simplify_links: true)
+          simplify_links: true
+        )
 
         expect(result).to eq('[read more](https://example.com/page.md)')
       end

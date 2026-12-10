@@ -189,7 +189,6 @@ RSpec.describe LlmDocsBuilder::Generator do
   end
 
   describe 'private methods' do
-
     describe '#extract_title' do
       it 'extracts title from H1 header' do
         content = "# My Title\n\nSome content"
@@ -812,10 +811,12 @@ RSpec.describe LlmDocsBuilder::Generator do
         gen_without = described_class.new(temp_dir, include_metadata: true, include_tokens: true)
         metadata_without = gen_without.send(:analyze_file, file_path)
 
-        gen_with = described_class.new(temp_dir,
-                                        include_metadata: true,
-                                        include_tokens: true,
-                                        remove_comments: true)
+        gen_with = described_class.new(
+          temp_dir,
+          include_metadata: true,
+          include_tokens: true,
+          remove_comments: true
+        )
         metadata_with = gen_with.send(:analyze_file, file_path)
 
         # Token count should be lower when comments are removed

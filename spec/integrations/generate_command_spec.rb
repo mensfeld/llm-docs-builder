@@ -401,7 +401,9 @@ RSpec.describe 'generate command' do
 
     # Verify spec-compliant format: - [title](url): description (metadata)
     # Should match: (tokens:XX, updated:YYYY-MM-DD, priority:high)
-    expect(content).to match(/\[Test Document\]\([^)]+\):\s+[^(]+\(tokens:\d+, updated:\d{4}-\d{2}-\d{2}, priority:\w+\)/)
+    expect(content).to match(
+      /\[Test Document\]\([^)]+\):\s+[^(]+\(tokens:\d+, updated:\d{4}-\d{2}-\d{2}, priority:\w+\)/
+    )
 
     # Verify metadata is in parentheses with comma separators
     expect(content).to include('tokens:')

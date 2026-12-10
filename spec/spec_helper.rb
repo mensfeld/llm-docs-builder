@@ -16,6 +16,7 @@ Warning.process do |warning|
   next if warning.include?('vendor/')
   next if warning.include?('bundle/')
   next if warning.include?('.bundle/')
+
   raise "Warning in your code: #{warning}"
 end
 
@@ -27,11 +28,13 @@ require 'tmpdir'
 require 'open3'
 require 'fileutils'
 
-SimpleCov.start do
-  skip '/spec/'
-  enable_coverage :branch
-  primary_coverage :line
-end unless ENV['SIMPLECOV'] == 'false'
+unless ENV['SIMPLECOV'] == 'false'
+  SimpleCov.start do
+    skip '/spec/'
+    enable_coverage :branch
+    primary_coverage :line
+  end
+end
 
 RSpec.configure do |config|
   config.expect_with :rspec do |c|

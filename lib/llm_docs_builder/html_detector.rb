@@ -26,7 +26,9 @@ module LlmDocsBuilder
 
       comment_prefix = /\A<!--.*?-->\s*/m
       # Remote docs often include build metadata comments; skip them before tag detection.
-      return '' if snippet.empty? while snippet.sub!(comment_prefix, '')
+      while snippet.sub!(comment_prefix, '')
+        return '' if snippet.empty?
+      end
 
       snippet.lstrip[0, 500]
     end
@@ -47,7 +49,10 @@ module LlmDocsBuilder
     # @param snippet [String]
     # @return [Boolean]
     def html_candidate_snippet?(snippet)
-      snippet.match?(/\A<\s*(?:!DOCTYPE\s+html|html\b|body\b|head\b|article\b|section\b|main\b|p\b|div\b|table\b|thead\b|tbody\b|tr\b|td\b|th\b|meta\b|link\b|h[1-6]\b|ul\b|ol\b|li\b|blockquote\b)/i)
+      snippet.match?(
+        /\A<\s*(?:!DOCTYPE\s+html|html\b|body\b|head\b|article\b|section\b|main\b|p\b|div\b|table\b|thead\b|
+        tbody\b|tr\b|td\b|th\b|meta\b|link\b|h[1-6]\b|ul\b|ol\b|li\b|blockquote\b)/ix
+      )
     end
 
     # Check if the full document should be treated as HTML by parsing it and

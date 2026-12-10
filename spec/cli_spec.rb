@@ -252,7 +252,10 @@ RSpec.describe LlmDocsBuilder::CLI do
         fetcher = instance_double(LlmDocsBuilder::UrlFetcher)
 
         allow(LlmDocsBuilder::UrlFetcher).to receive(:new).and_return(fetcher)
-        allow(fetcher).to receive(:fetch).with('https://example.com/doc.md', any_args).and_return("# Test\n\nRemote content")
+        allow(fetcher).to receive(:fetch).with(
+          'https://example.com/doc.md',
+          any_args
+        ).and_return("# Test\n\nRemote content")
         allow(LlmDocsBuilder).to receive(:transform_markdown)
           .with(nil, hash_including(content: "# Test\n\nRemote content", source_url: 'https://example.com/doc.md'))
           .and_return('Transformed remote content')
@@ -604,7 +607,10 @@ RSpec.describe LlmDocsBuilder::CLI do
     context 'validate command' do
       let(:valid_temp_file) do
         file = Tempfile.new(['llms', '.txt'])
-        file.write("# Test Project\n\n> A test project\n\n## Documentation\n\n- [Test](https://example.com/test.md): Test documentation")
+        file.write(
+          "# Test Project\n\n> A test project\n\n## Documentation\n\n" \
+          '- [Test](https://example.com/test.md): Test documentation'
+        )
         file.close
         file
       end
@@ -624,7 +630,7 @@ RSpec.describe LlmDocsBuilder::CLI do
       it 'displays errors when file is invalid' do
         cli = described_class.new
         invalid_file = Tempfile.new(['invalid', '.txt'])
-        invalid_file.write("Invalid content")
+        invalid_file.write('Invalid content')
         invalid_file.close
 
         expect do
@@ -639,7 +645,7 @@ RSpec.describe LlmDocsBuilder::CLI do
       it 'displays errors list when file is invalid' do
         cli = described_class.new
         invalid_file = Tempfile.new(['invalid', '.txt'])
-        invalid_file.write("Invalid content")
+        invalid_file.write('Invalid content')
         invalid_file.close
 
         expect do
