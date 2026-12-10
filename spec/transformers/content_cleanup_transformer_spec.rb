@@ -497,6 +497,20 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("#{lines}\n\n")
       end
 
+      it 'scans comments indented past list items in linear time' do
+        block = " - item\n      <!-- c -->\n\n  p\n      <!-- d -->\n\n"
+        times = [2000, 8000].map do |count|
+          content = block * count
+          Array.new(3) do
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            transformer.transform(content, remove_comments: true)
+            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+          end.min
+        end
+
+        expect(times[1] / times[0]).to be < 8
+      end
+
       it 'scans many comments on one line in linear time' do
         line = "#{'x <!-- c --> ' * 256_000}<!-- open\n"
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -533,6 +547,7 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
       {
         'a blank line with spaces and tabs' => "x <!-- a\n  \t \nb --> c\n",
+        'a blank line starting with a tab' => "x <!-- a\n\t \nb --> c\n",
         'a blank line in a blockquote' => "> x <!-- open\n>\n> later --> end\n",
         'a CRLF blank line' => "x <!-- open\r\n\r\nlater --> end\r\n"
       }.each do |name, content|
@@ -540,6 +555,250 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           result = transformer.transform(content, remove_comments: true)
 
           expect(result).to eq(content)
+        end
+      end
+
+      {
+        'an ATX heading' => "x <!-- open\n# Head\nlater --> end\n",
+        'an ATX heading indented three spaces' => "x <!-- open\n   # Head\nlater --> end\n",
+        'an empty ATX heading' => "x <!-- open\n#\nlater --> end\n",
+        'an ATX heading in a blockquote' => "> x <!-- open\n> # Head\n> later --> end\n",
+        'an ATX heading with CRLF line endings' => "x <!-- open\r\n# Head\r\nlater --> end\r\n",
+        'a backtick fence' => "x <!-- open\n```\ncode\n```\nlater --> end\n",
+        'a tilde fence' => "x <!-- open\n~~~\ncode\n~~~\nlater --> end\n",
+        'a fence in a blockquote' => "> x <!-- open\n> ```\n> code\n> ```\n> later --> end\n"
+      }.each do |name, content|
+        it "does not end an unclosed inline comment after #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      {
+        'closed on its own line' => ["x <!-- a\n<!-- b -->\nc\n", "x <!-- a\n\nc\n"],
+        'closed on a later line' => ["x <!-- a\n<!-- b\nc -->\nd\n", "x <!-- a\n\nd\n"],
+        'indented three spaces' => ["x <!-- a\n   <!-- b -->\nc\n", "x <!-- a\n   \nc\n"],
+        'in a blockquote' => ["> x <!-- a\n> <!-- b -->\n> c\n", "> x <!-- a\n> \n> c\n"]
+      }.each do |name, (content, expected)|
+        it "does not end an unclosed inline comment at a block comment #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(expected)
+        end
+      end
+
+      it 'keeps inline code after an unclosed inline comment and a heading' do
+        content = "x <!-- open\n# Head\nSee `<!-- in code -->` here.\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'ends an inline comment at a heading-like line indented four spaces' do
+        result = transformer.transform("x <!-- a\n    # H\nb --> c\n", remove_comments: true)
+
+        expect(result).to eq("x  c\n")
+      end
+
+      it 'ends an inline comment on a heading-like paragraph continuation line indented four spaces' do
+        result = transformer.transform("x\n    # H <!-- a\nb --> c\n", remove_comments: true)
+
+        expect(result).to eq("x\n    # H  c\n")
+      end
+
+      it 'ends an inline comment at a hash not followed by a space' do
+        result = transformer.transform("x <!-- a\n#b --> c\n", remove_comments: true)
+
+        expect(result).to eq("x  c\n")
+      end
+
+      it 'does not end an unclosed comment on a heading line on the next line' do
+        content = "# Head <!-- a\nb --> c\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'does not end an unclosed comment on a blockquote heading line on the next line' do
+        content = "> ## Head <!-- a\n> b --> c\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'removes a comment closed on its heading line' do
+        result = transformer.transform("# Head <!-- a --> b <!-- c\nd --> e\n", remove_comments: true)
+
+        expect(result).to eq("# Head  b <!-- c\nd --> e\n")
+      end
+
+      {
+        'four spaces' => "x\n    <!-- a\n\nb -->\nc\n",
+        'a tab' => "x\n\t<!-- a\n\nb -->\nc\n",
+        'four spaces in a blockquote' => "> x\n>     <!-- a\n>\n> b -->\n",
+        'four spaces past a list item' => "- x\n      <!-- a\n\n  b -->\n",
+        'four spaces after an indented line' => "x\n  y\n    <!-- c\n\nd -->\ne\n",
+        'four spaces after a line indented one space' => " para\n    <!-- c\n\nd -->\ne\n",
+        'five spaces after a line indented two spaces' => "  para\n     <!-- c\n\nd -->\ne\n",
+        'four spaces past an indented list item continuation' => "- item\n    more\n      <!-- c\n\nd -->\ne\n",
+        'four spaces past a closed list' => "- a\n\nfoo\n\n  p\n    <!-- c\n\nd -->\ne\n",
+        'four spaces past a list closed by a line indented one space' => "- a\n\n y\n    <!-- c\n\nd -->\ne\n",
+        'five spaces past a list whose last item is closed' => "- a\n - c\n\n  p\n     <!-- x\n\ny -->\nz\n",
+        'four spaces past a list closed below its indented code' =>
+          "- a\n\n      x\n\n y\n    <!-- c\n\nd -->\ne\n"
+      }.each do |name, content|
+        it "keeps a comment on a paragraph continuation line indented #{name} as inline text" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      it 'removes a comment indented two spaces after a blockquote paragraph as a block comment' do
+        result = transformer.transform("> x\n>   <!-- a\n>\n> b -->\nc\n", remove_comments: true)
+
+        expect(result).to eq("> x\n>   \nc\n")
+      end
+
+      it 'keeps a later comment on the line of a block comment inline' do
+        content = "<!-- a --> x <!-- b\n\nc -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(" x <!-- b\n\nc -->\n")
+      end
+
+      it 'keeps a comment inline after inline code that hides a comment at its line start' do
+        content = "-     `a\n<!--`<!-- c\n\nd -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      {
+        'past a list marker on the second line after an empty first line' => "\n-     <!-- a\n\nb -->\n\n  - c",
+        'past a list marker on the first line before a nested list' => "-     <!-- a\n\nb -->\n\n  - c\n",
+        'after a blank line in a list item' => "- x\n\n      <!-- c\n\nd -->\ne\n",
+        'after a blank line that closes a list with a wide marker' => "-    x\n\n    <!-- c\n\nd -->\ne\n",
+        'past a list marker that interrupts a paragraph' => "x\n-     <!-- a\n\nb -->\nc\n",
+        'past a nested list marker' => "- a\n  x\n  -     <!-- b\n\nc -->\nd\n",
+        'after a blank line that closes a later list' => "- a\n\nq\n\n-    x\n\n    <!-- c\n\nd -->\ne\n",
+        'before a list' => "x\n    <!-- a\n\nb -->\n- y\n",
+        'after a heading that closes a list' => "- item\n# H\npara\n    <!-- c\n\nd -->\ne\n",
+        'after a fence that closes a list' => "- item\n```\ncode\n```\npara\n    <!-- c\n\nd -->\ne\n",
+        'after a heading that closes a list in a blockquote' =>
+          "> - item\n> # H\n> para\n>     <!-- c\n>\n> d -->\ne\n",
+        'after a heading in a list item' => "- item\n  # H\npara\n    <!-- c\n\nd -->\ne\n",
+        'after a fence in a list item' => "- item\n  ```\n  x\n  ```\npara\n    <!-- c\n\nd -->\ne\n",
+        'past a list item that holds a heading' => "- item\n  # H\n  para\n      <!-- c\n\nd -->\ne\n",
+        'after a fence that closes a list before a paragraph line' =>
+          "- item\n```\nx\n```\n  p\n    <!-- c\n\nd -->\ne\n",
+        'after a heading that closes a list before a paragraph line' => "- item\n# H\n  p\n    <!-- c\n\nd -->\ne\n"
+      }.each do |name, content|
+        it "keeps a comment indented as code #{name} as text" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      it 'keeps an indented comment as text below a list closed after an earlier indented comment' do
+        content = " - item\n      <!-- c\n\nx -->\n\n  p\n      <!-- d\n\ne -->\nf\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(" - item\n      \n\n  p\n      <!-- d\n\ne -->\nf\n")
+      end
+
+      it 'keeps an indented comment as text below a list that an earlier indented comment was in' do
+        content = "- a\n  x\n      <!-- c -->\n\n y\n    <!-- d\n\ne -->\nf\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n  x\n      \n\n y\n    <!-- d\n\ne -->\nf\n")
+      end
+
+      it 'removes an indented comment in the list item that an earlier indented comment was in' do
+        content = "- a\n\n  x\n      <!-- c -->\n\n  y\n    <!-- d\n\ne -->\nf\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n\n  x\n      \n\n  y\n    \nf\n")
+      end
+
+      it 'does not end an unclosed inline comment at a fence in a list item with a wide marker' do
+        content = "1.  x <!-- a\n    ```\n    code\n    ```\n    later --> end\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'keeps a comment indented four spaces past a list marker on the first line as text' do
+        content = "-     <!-- a\n\nb -->\n\nc\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      {
+        'in a list item' => ["- x\n    <!-- a\n\nb -->\nc\n", "- x\n    \nc\n"],
+        'after a blank line in a list item' => ["- x\n\n    <!-- a\n\nb -->\nc\n", "- x\n\n    \nc\n"],
+        'after a line of spaces in a list item' => ["- x\n \n     <!-- a\n\n  b -->\n", "- x\n \n     \n"],
+        'with a tab in a list item' => ["- x\n   \t<!-- a\n\nb -->\nc\n", "- x\n   \t\nc\n"],
+        'in a list item in a blockquote' => ["> - x\n>     <!-- a\n>\n> b -->\nc\n", "> - x\n>     \nc\n"],
+        'after a lazy continuation line' => ["- item\nlazy\n    <!-- c\n\nd -->\ne\n", "- item\nlazy\n    \ne\n"],
+        'in a second list item paragraph' => ["- a\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n\n  para\n    \ne\n"],
+        'after a fence in a nested list item' => [
+          "- a\n  - b\n    ```\n    x\n    ```\n    <!-- c\n\nd -->\ne\n",
+          "- a\n  - b\n    ```\n    x\n    ```\n    \ne\n"
+        ],
+        'after a fence and a paragraph line in an ordered list item' => [
+          "1. Step\n   ```\n   x\n   ```\n   more\n    <!-- c\n\nd -->\ne\n",
+          "1. Step\n   ```\n   x\n   ```\n   more\n    \ne\n"
+        ],
+        'after a fence in a list item' => [
+          "- a\n  ```\n  x\n  ```\n    <!-- c\n\nd -->\ne\n", "- a\n  ```\n  x\n  ```\n    \ne\n"
+        ],
+        'after a fence and a paragraph line in a list item' => [
+          "- a\n  ```\n  x\n  ```\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n  ```\n  x\n  ```\n  para\n    \ne\n"
+        ],
+        'after a fence in a list item in a blockquote' => [
+          "> - a\n>   ```\n>   x\n>   ```\n>     <!-- c\n>\n> d -->\ne\n", "> - a\n>   ```\n>   x\n>   ```\n>     \ne\n"
+        ],
+        'after a tab-indented fence in a list item' => [
+          "- a\n\n\t```\n\tx\n\t```\n    <!-- c\n\nd -->\ne\n", "- a\n\n\t```\n\tx\n\t```\n    \ne\n"
+        ],
+        'after a blank line in an ordered list item with a parenthesis' => [
+          "1) a\n\n    <!-- c\n\nd -->\ne\n", "1) a\n\n    \ne\n"
+        ],
+        'after a comment line that closes a list' => [
+          "- item\n<!-- z -->\npara\n    <!-- c\n\nd -->\ne\n", "- item\n\npara\n    <!-- c\n\nd -->\ne\n"
+        ],
+        'after a blank line in a list item in a blockquote' => [
+          "> - x\n>\n>     <!-- a\n>\n> b -->\nc\n", "> - x\n>\n>     \nc\n"
+        ],
+        'after two blank lines in a list item' => [
+          "- a\n\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n\n\n  para\n    \ne\n"
+        ],
+        'in a list item that interrupts a paragraph after a closed list' => [
+          "- a\n\nq\n- b\n    <!-- c\n\nd -->\ne\n", "- a\n\nq\n- b\n    \ne\n"
+        ],
+        'after a wide list marker' => ["-   x\n      <!-- c\n\nd -->\ne\n", "-   x\n      \ne\n"],
+        'in a later paragraph after a nested list' => [
+          "- a\n  - b\n\n  para\n    <!-- c\n\nd -->\ne\n", "- a\n  - b\n\n  para\n    \ne\n"
+        ]
+      }.each do |name, (content, expected)|
+        it "removes a comment indented four spaces #{name} as a block comment" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(expected)
         end
       end
 
