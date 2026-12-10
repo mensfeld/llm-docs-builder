@@ -92,7 +92,9 @@ module LlmDocsBuilder
       }
 
       OptionParser.new do |opts|
-        opts.banner = "llm-docs-builder - Build and optimize documentation for LLMs\n\nUsage: llm-docs-builder [command] [options]\n\nFor advanced configuration (base_url, title, description, convert_urls), use a config file."
+        opts.banner = "llm-docs-builder - Build and optimize documentation for LLMs\n\n" \
+                      "Usage: llm-docs-builder [command] [options]\n\n" \
+                      'For advanced configuration (base_url, title, description, convert_urls), use a config file.'
 
         opts.separator ''
         opts.separator 'Commands:'
@@ -208,9 +210,7 @@ module LlmDocsBuilder
 
       exit_with_error('Cannot use both --docs and --url for transform command') if url && cli_file_path
 
-      unless file_path
-        exit_with_error('File path required for transform command (use -d/--docs)') unless url
-      end
+      exit_with_error('File path required for transform command (use -d/--docs)') unless file_path || url
 
       content =
         if url

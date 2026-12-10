@@ -23,7 +23,11 @@ module LlmDocsBuilder
         result = content.dup
 
         if options[:custom_instruction]
-          result = inject_custom_instruction(result, options[:custom_instruction], options[:remove_blockquotes])
+          result = inject_custom_instruction(
+            result,
+            options[:custom_instruction],
+            remove_blockquotes: options[:remove_blockquotes]
+          )
         end
         result = generate_table_of_contents(result) if options[:generate_toc]
 
@@ -75,7 +79,7 @@ module LlmDocsBuilder
       # @param instruction [String] instruction text
       # @param remove_blockquotes [Boolean] whether to avoid blockquote formatting
       # @return [String] content with instruction prepended
-      def inject_custom_instruction(content, instruction, remove_blockquotes = false)
+      def inject_custom_instruction(content, instruction, remove_blockquotes: false)
         return content if instruction.nil? || instruction.empty?
 
         formatted_instruction = if remove_blockquotes

@@ -59,9 +59,7 @@ module LlmDocsBuilder
         display_reduction(result)
 
         # Detect if there's no dedicated AI version
-        if result[:reduction_percent] < NO_AI_VERSION_THRESHOLD
-          display_no_ai_version_message(result)
-        end
+        display_no_ai_version_message(result) if result[:reduction_percent] < NO_AI_VERSION_THRESHOLD
       elsif result[:reduction_bytes].negative?
         display_increase(result)
       else

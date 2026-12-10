@@ -132,6 +132,23 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
         fetcher.fetch('https://example.com/redirect')
       end.to raise_error(LlmDocsBuilder::Errors::GenerationError, /Redirect missing location/)
     end
+
+    it 'rejects an empty redirect location' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      redirect_response = Net::HTTPFound.new('1.1', '302', 'Found')
+      allow(redirect_response).to receive(:[]).with('location').and_return('')
+      allow(http).to receive(:request).and_return(redirect_response)
+
+      fetcher = described_class.new(user_agent: user_agent)
+
+      expect do
+        fetcher.fetch('https://example.com/redirect')
+      end.to raise_error(LlmDocsBuilder::Errors::GenerationError, /Redirect missing location/)
+    end
   end
 end
-

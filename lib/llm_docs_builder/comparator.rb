@@ -186,6 +186,5 @@ module LlmDocsBuilder
         ai_source: ai_source
       }
     end
-
   end
 end

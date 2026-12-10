@@ -65,16 +65,16 @@ RSpec.describe LlmDocsBuilder::Transformers::WhitespaceTransformer do
         content = "Line 1\t\nLine 2"
         result = transformer.transform(content, normalize_whitespace: true)
 
-        expect(result).to include("Line 1")
-        expect(result).to include("Line 2")
+        expect(result).to include('Line 1')
+        expect(result).to include('Line 2')
       end
 
       it 'handles mixed spaces and tabs' do
         content = "Line 1  \t\nLine 2"
         result = transformer.transform(content, normalize_whitespace: true)
 
-        expect(result).to include("Line 1")
-        expect(result).to include("Line 2")
+        expect(result).to include('Line 1')
+        expect(result).to include('Line 2')
       end
 
       it 'preserves indentation within lines' do

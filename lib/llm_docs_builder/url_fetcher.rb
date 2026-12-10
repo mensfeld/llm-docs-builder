@@ -111,10 +111,12 @@ module LlmDocsBuilder
     # @return [String] absolute redirect URL
     # @raise [Errors::GenerationError] if location is invalid
     def absolute_redirect_url(base_uri, location)
-      raise(
-        Errors::GenerationError,
-        "Redirect missing location header for #{base_uri}"
-      ) if location.nil? || location.empty?
+      if location.nil? || location.empty?
+        raise(
+          Errors::GenerationError,
+          "Redirect missing location header for #{base_uri}"
+        )
+      end
 
       URI.join(base_uri, location).to_s
     rescue URI::InvalidURIError => e
@@ -135,4 +137,3 @@ module LlmDocsBuilder
     end
   end
 end
-

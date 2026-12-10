@@ -28,7 +28,7 @@ RSpec.describe LlmDocsBuilder::Validator do
       expect(validator.errors).to include('Empty link text found')
     end
 
-    # Note: This test intentionally not included as empty headers are caught by
+    # NOTE: This test intentionally not included as empty headers are caught by
     # the regex pattern which requires some text after the header marker
 
     it 'warns about headers deeper than H2' do
@@ -48,7 +48,7 @@ RSpec.describe LlmDocsBuilder::Validator do
     end
 
     it 'detects file size exceeding maximum' do
-      large_content = "# Title\n\n## Documentation\n" + ("- [Link](https://example.com/doc.md)\n" * 2000)
+      large_content = "# Title\n\n## Documentation\n#{"- [Link](https://example.com/doc.md)\n" * 2000}"
       validator = described_class.new(large_content)
 
       expect(validator.valid?).to be false
