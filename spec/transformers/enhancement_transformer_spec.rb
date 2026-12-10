@@ -164,9 +164,11 @@ RSpec.describe LlmDocsBuilder::Transformers::EnhancementTransformer do
       it 'uses plain format when remove_blockquotes is true' do
         content = "# Title\n\nContent."
         instruction = 'AI context'
-        result = transformer.transform(content,
+        result = transformer.transform(
+          content,
           custom_instruction: instruction,
-          remove_blockquotes: true)
+          remove_blockquotes: true
+        )
 
         expect(result).to include('**AI Context**: AI context')
         expect(result).not_to include('> **AI Context**')
@@ -207,9 +209,11 @@ RSpec.describe LlmDocsBuilder::Transformers::EnhancementTransformer do
       it 'adds custom instruction before TOC' do
         content = "# Title\n\n## Section 1"
         instruction = 'AI-optimized'
-        result = transformer.transform(content,
+        result = transformer.transform(
+          content,
           custom_instruction: instruction,
-          generate_toc: true)
+          generate_toc: true
+        )
 
         expect(result).to include('**AI Context**: AI-optimized')
         expect(result).to include('## Table of Contents')
@@ -222,12 +226,14 @@ RSpec.describe LlmDocsBuilder::Transformers::EnhancementTransformer do
           ## Section 1
         MD
 
-        result = transformer.transform(content,
+        result = transformer.transform(
+          content,
           custom_instruction: 'AI context',
-          generate_toc: true)
+          generate_toc: true
+        )
 
         expect(result).to include("---\n")
-        expect(result.scan(/---/).length).to eq(2) # One after instruction, one after TOC
+        expect(result.scan('---').length).to eq(2) # One after instruction, one after TOC
       end
     end
 

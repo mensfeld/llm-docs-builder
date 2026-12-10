@@ -107,7 +107,8 @@ RSpec.describe 'Compression Features Integration' do
     end
 
     it 'combines multiple transformations' do
-      result = LlmDocsBuilder.transform_markdown(test_file,
+      result = LlmDocsBuilder.transform_markdown(
+        test_file,
         remove_frontmatter: true,
         remove_badges: true,
         remove_code_examples: true,
@@ -211,7 +212,7 @@ RSpec.describe 'Compression Features Integration' do
       result = LlmDocsBuilder.transform_markdown(test_file, remove_duplicates: true)
 
       # Should only appear once
-      occurrences = result.scan(/This is important information/).length
+      occurrences = result.scan('This is important information').length
       expect(occurrences).to eq(1)
       expect(result).to include('Here is different content')
     end
@@ -229,7 +230,8 @@ RSpec.describe 'Compression Features Integration' do
       MD
 
       File.write(test_file, content_with_stopwords)
-      result = LlmDocsBuilder.transform_markdown(test_file,
+      result = LlmDocsBuilder.transform_markdown(
+        test_file,
         remove_stopwords: true,
         remove_code_examples: false
       )
@@ -397,7 +399,8 @@ RSpec.describe 'Compression Features Integration' do
     end
 
     it 'applies compression to all files in bulk' do
-      transformed = LlmDocsBuilder.bulk_transform(temp_dir,
+      transformed = LlmDocsBuilder.bulk_transform(
+        temp_dir,
         remove_code_examples: true,
         remove_images: true,
         generate_toc: true,

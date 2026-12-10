@@ -346,13 +346,15 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           Final text.
         MD
 
-        result = transformer.transform(content,
+        result = transformer.transform(
+          content,
           remove_frontmatter: true,
           remove_comments: true,
           remove_badges: true,
           remove_code_examples: true,
           remove_images: true,
-          remove_blockquotes: true)
+          remove_blockquotes: true
+        )
 
         expect(result).not_to include('layout: post')
         expect(result).not_to include('<!-- Comment -->')

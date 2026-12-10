@@ -547,7 +547,8 @@ RSpec.describe LlmDocsBuilder::HtmlToMarkdownConverter do
     end
 
     it 'preserves rowspan attributes by retaining the original HTML table' do
-      html = '<table><tr><th>H1</th><th>H2</th></tr><tr><td rowspan="3">A</td><td>B</td></tr><tr><td>C</td></tr><tr><td>D</td></tr></table>'
+      html = '<table><tr><th>H1</th><th>H2</th></tr><tr><td rowspan="3">A</td><td>B</td></tr>' \
+             '<tr><td>C</td></tr><tr><td>D</td></tr></table>'
 
       markdown = converter.convert(html)
 
@@ -561,7 +562,8 @@ RSpec.describe LlmDocsBuilder::HtmlToMarkdownConverter do
     end
 
     it 'escapes pipes inside rowspan rows' do
-      html = '<table><tr><th>H1</th><th>H2</th></tr><tr><td rowspan="2">foo | bar</td><td>B</td></tr><tr><td>C</td></tr></table>'
+      html = '<table><tr><th>H1</th><th>H2</th></tr><tr><td rowspan="2">foo | bar</td><td>B</td></tr>' \
+             '<tr><td>C</td></tr></table>'
 
       markdown = converter.convert(html)
 
@@ -574,7 +576,8 @@ RSpec.describe LlmDocsBuilder::HtmlToMarkdownConverter do
     end
 
     it 'renders a separator row with the same column count for rowspan tables' do
-      html = '<table><thead><tr><th>H1</th><th>H2</th></tr></thead><tbody><tr><td>A</td><td rowspan="2">B</td></tr><tr><td>C</td></tr></tbody></table>'
+      html = '<table><thead><tr><th>H1</th><th>H2</th></tr></thead>' \
+             '<tbody><tr><td>A</td><td rowspan="2">B</td></tr><tr><td>C</td></tr></tbody></table>'
 
       markdown = converter.convert(html)
 

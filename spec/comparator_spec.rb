@@ -323,5 +323,4 @@ RSpec.describe LlmDocsBuilder::Comparator do
       expect(result[:token_reduction_percent]).to eq(0)
     end
   end
-
 end
