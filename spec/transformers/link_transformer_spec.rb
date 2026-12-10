@@ -723,6 +723,64 @@ RSpec.describe LlmDocsBuilder::Transformers::LinkTransformer do
         expect(result).to eq(content)
       end
 
+      it 'converts .html URLs in emphasis and strikethrough' do
+        content = '**https://x.io/a.html** _https://x.io/b.html_ __https://x.io/c.htm__ *https://x.io/d.html*, ' \
+                  "~~https://x.io/e.html~~ (**https://x.io/f.html**).\n_https://x.io/g.html_"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(
+          '**https://x.io/a.md** _https://x.io/b.md_ __https://x.io/c.md__ *https://x.io/d.md*, ' \
+          "~~https://x.io/e.md~~ (**https://x.io/f.md**).\n_https://x.io/g.md_"
+        )
+      end
+
+      it 'converts .html URLs followed by a quote or |' do
+        content = %q("https://x.io/a.html" 'https://x.io/b.html'. "https://x.io/c.html.", **https://x.io/d.html**" ) \
+                  '<a href="https://x.io/e.html">E</a> https://x.io/f.html|https://x.io/g.html'
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(
+          %q("https://x.io/a.md" 'https://x.io/b.md'. "https://x.io/c.md.", **https://x.io/d.md**" ) \
+          '<a href="https://x.io/e.md">E</a> https://x.io/f.md|https://x.io/g.md'
+        )
+      end
+
+      it 'converts each of several quoted .html URLs without spaces between them' do
+        content = %q(["https://x.io/a.html","https://x.io/b.html"] ['https://x.io/c.html','https://x.io/d.html'])
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(%q(["https://x.io/a.md","https://x.io/b.md"] ['https://x.io/c.md','https://x.io/d.md']))
+      end
+
+      it 'leaves .html followed by emphasis characters inside a URL unchanged' do
+        content = 'See https://x.io/a.html_b https://x.io/c.html*d https://x.io/e.html~f https://x.io/g.html_.x'
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'converts only the last .html of a URL with .html followed by _ inside it' do
+        content = '**https://x.io/a.html_old.html**'
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq('**https://x.io/a.html_old.md**')
+      end
+
+      it 'converts .html URLs in emphasis link text and destination once' do
+        content = '[**https://x.io/a.html**](https://x.io/a.html) ["https://x.io/b.html"](b.html)'
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq('[**https://x.io/a.md**](https://x.io/a.md) ["https://x.io/b.md"](b.md)')
+      end
+
+      it 'leaves emphasized and quoted .html URLs in code unchanged' do
+        content = "Use `**https://x.io/a.html**` or `\"https://x.io/b.html\"`.\n\n" \
+                  "```\n_https://x.io/c.html_ 'https://x.io/d.html'\n```\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
       it 'converts relative .html link targets' do
         content = '[A](../intro.html) [B](guide.htm#setup) [C](/api/index.html?v=2 "API")'
         result = transformer.transform(content, convert_urls: true)
