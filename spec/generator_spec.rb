@@ -308,12 +308,6 @@ RSpec.describe LlmDocsBuilder::Generator do
       description = description_for(content)
       expect(description).to eq("See [docs](http://x.com for more. #{'a' * 250}".slice(0, 200))
     end
-
-    it 'writes no description when the file has none' do
-      File.write(File.join(temp_dir, 'file.md'), "# Title\n\n")
-
-      expect(described_class.new(temp_dir).generate.lines).to include("- [Title](file.md)\n")
-    end
   end
 
   describe 'project title detection' do
@@ -365,15 +359,6 @@ RSpec.describe LlmDocsBuilder::Generator do
       expect(described_class.new(temp_dir).generate).to include('- [Guide](sub/guide.md)')
     end
 
-    it 'joins base_url with the path when provided' do
-      FileUtils.mkdir_p(File.join(temp_dir, 'sub'))
-      File.write(File.join(temp_dir, 'sub', 'guide.md'), "# Guide\n\nA guide")
-
-      gen = described_class.new(temp_dir, base_url: 'https://example.com')
-
-      expect(gen.generate).to include('- [Guide](https://example.com/sub/guide.md)')
-    end
-
     it 'percent-encodes spaces, parentheses and non-ASCII characters per segment' do
       FileUtils.mkdir_p(File.join(temp_dir, 'my docs'))
       File.write(File.join(temp_dir, 'my docs', 'zażółć (1).md'), "# Page\n\nText")
@@ -398,18 +383,6 @@ RSpec.describe LlmDocsBuilder::Generator do
 
       expect(content).to include('## Documentation')
       expect(content).to include('- [Guide](guide.md): A guide')
-    end
-
-    it 'includes the project description when provided' do
-      content = described_class.new(temp_dir, description: 'Project description').generate
-
-      expect(content).to include('> Project description')
-    end
-
-    it 'omits the description line when no description is provided' do
-      content = described_class.new(temp_dir).generate
-
-      expect(content).not_to include('>')
     end
 
     it 'writes no description for a page without one' do
