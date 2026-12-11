@@ -218,8 +218,7 @@ RSpec.describe LlmDocsBuilder::Generator do
       content = "# Title\n\nThis is the description.\nIt continues here.\n\nSecond paragraph"
 
       description = description_for(content)
-      expect(description).to include('This is the description')
-      expect(description).to include('It continues here')
+      expect(description).to eq('This is the description. It continues here.')
     end
 
     it 'skips empty lines before the description' do
@@ -574,10 +573,15 @@ RSpec.describe LlmDocsBuilder::Generator do
     end
 
     it 'counts tokens from the raw content when no transformations are enabled' do
-      content = "# Test\n\n<!-- Comment -->\n\nContent"
+      content = "# A\n\nSee [b](b.md) and [c](c.md) and [d](d.md).\n"
       File.write(File.join(temp_dir, 'test.md'), content)
 
-      generated = described_class.new(temp_dir, include_metadata: true, include_tokens: true).generate
+      generated = described_class.new(
+        temp_dir,
+        base_url: 'https://example.com/docs',
+        include_metadata: true,
+        include_tokens: true
+      ).generate
 
       expect(generated).to include("(tokens:#{LlmDocsBuilder::TokenEstimator.estimate(content)})")
     end
