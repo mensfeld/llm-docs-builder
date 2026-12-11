@@ -109,7 +109,7 @@ module LlmDocsBuilder
       if options[:include_metadata]
         # Calculate token count from transformed content if any transformations are enabled
         if options[:include_tokens]
-          token_content = has_transformations? ? apply_transformations(content, file_path) : content
+          token_content = transformations? ? apply_transformations(content, file_path) : content
           metadata[:tokens] = TokenEstimator.estimate(token_content)
         end
 
@@ -394,7 +394,7 @@ module LlmDocsBuilder
     # Checks if any transformation options are enabled
     #
     # @return [Boolean] true if any transformation option is enabled
-    def has_transformations?
+    def transformations?
       %i[
         remove_comments
         normalize_whitespace

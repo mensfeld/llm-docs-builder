@@ -78,11 +78,6 @@ Lint/UnusedMethodArgument:
   Exclude:
     - 'lib/llm_docs_builder/transformers/base_transformer.rb'
 
-# Private method its specs reach by name; renaming it is a refactor of its own
-Naming/PredicatePrefix:
-  Exclude:
-    - 'lib/llm_docs_builder/generator.rb'
-
 # Errors are declared as `Name = Class.new(Parent)`
 Style/EmptyClassDefinition:
   EnforcedStyle: class_new
