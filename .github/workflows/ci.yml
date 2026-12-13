@@ -6,6 +6,7 @@ concurrency:
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [ master ]
   push:
     branches: [ master ]
@@ -17,6 +18,7 @@ permissions:
 
 jobs:
   specs:
+    if: github.event.pull_request.draft != true
     timeout-minutes: 15
     runs-on: ubuntu-latest
     continue-on-error: ${{ contains(matrix.ruby, 'preview') || contains(matrix.ruby, 'rc') }}
@@ -61,6 +63,7 @@ jobs:
         run: bin/rspecs
 
   yard-lint:
+    if: github.event.pull_request.draft != true
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
@@ -74,6 +77,7 @@ jobs:
         run: bundle exec yard-lint lib/
 
   rubocop:
+    if: github.event.pull_request.draft != true
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
@@ -87,6 +91,7 @@ jobs:
         run: bundle exec rubocop
 
   lostconf:
+    if: github.event.pull_request.draft != true
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
@@ -106,7 +111,7 @@ jobs:
   ci-success:
     name: CI Success
     runs-on: ubuntu-latest
-    if: always()
+    if: (always()) && github.event.pull_request.draft != true
     needs:
       - specs
       - yard-lint
