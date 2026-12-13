@@ -602,6 +602,114 @@ RSpec.describe LlmDocsBuilder::Generator do
 
       expect(token_count(with)).to be < token_count(without)
     end
+
+    it 'counts tokens from the transformed content when normalize_whitespace is enabled' do
+      content = "# Test\n\nContent with trailing spaces         \n\n\n\n\nMore content\n"
+      File.write(File.join(temp_dir, 'test.md'), content)
+
+      without = described_class.new(temp_dir, include_metadata: true, include_tokens: true).generate
+      with = described_class.new(
+        temp_dir,
+        include_metadata: true,
+        include_tokens: true,
+        normalize_whitespace: true
+      ).generate
+
+      expect(token_count(with)).to be < token_count(without)
+    end
+
+    it 'counts tokens from the transformed content when remove_frontmatter is enabled' do
+      content = "---\ntitle: Test Document\ntags:\n  - guide\n  - tutorial\n---\n\n# Test\n\nContent"
+      File.write(File.join(temp_dir, 'test.md'), content)
+
+      without = described_class.new(temp_dir, include_metadata: true, include_tokens: true).generate
+      with = described_class.new(
+        temp_dir,
+        include_metadata: true,
+        include_tokens: true,
+        remove_frontmatter: true
+      ).generate
+
+      expect(token_count(with)).to be < token_count(without)
+    end
+
+    it 'counts tokens from the transformed content when remove_code_examples is enabled' do
+      content = "# Test\n\n```ruby\ndef example\n  puts 'a long line of code'\nend\n```\n\nContent"
+      File.write(File.join(temp_dir, 'test.md'), content)
+
+      without = described_class.new(temp_dir, include_metadata: true, include_tokens: true).generate
+      with = described_class.new(
+        temp_dir,
+        include_metadata: true,
+        include_tokens: true,
+        remove_code_examples: true
+      ).generate
+
+      expect(token_count(with)).to be < token_count(without)
+    end
+
+    it 'counts tokens from the transformed content when remove_images is enabled' do
+      content = "# Test\n\n![A descriptive alt text for the architecture diagram](images/architecture.png)\n\nContent"
+      File.write(File.join(temp_dir, 'test.md'), content)
+
+      without = described_class.new(temp_dir, include_metadata: true, include_tokens: true).generate
+      with = described_class.new(
+        temp_dir,
+        include_metadata: true,
+        include_tokens: true,
+        remove_images: true
+      ).generate
+
+      expect(token_count(with)).to be < token_count(without)
+    end
+
+    it 'counts tokens from the transformed content when simplify_links is enabled' do
+      content = "# Test\n\n[click here to the installation guide](https://example.com/guide) to learn more.\n\nContent"
+      File.write(File.join(temp_dir, 'test.md'), content)
+
+      without = described_class.new(temp_dir, include_metadata: true, include_tokens: true).generate
+      with = described_class.new(
+        temp_dir,
+        include_metadata: true,
+        include_tokens: true,
+        simplify_links: true
+      ).generate
+
+      expect(token_count(with)).to be < token_count(without)
+    end
+
+    it 'counts tokens from the transformed content when remove_blockquotes is enabled' do
+      content = "# Test\n\n> This is a quoted line number one\n> This is a quoted line number two\n" \
+                "> This is a quoted line number three\n> This is a quoted line number four\n" \
+                "> This is a quoted line number five\n> This is a quoted line number six\n\nContent"
+      File.write(File.join(temp_dir, 'test.md'), content)
+
+      without = described_class.new(temp_dir, include_metadata: true, include_tokens: true).generate
+      with = described_class.new(
+        temp_dir,
+        include_metadata: true,
+        include_tokens: true,
+        remove_blockquotes: true
+      ).generate
+
+      expect(token_count(with)).to be < token_count(without)
+    end
+
+    it 'counts tokens from the transformed content when remove_duplicates is enabled' do
+      content = "# Test\n\nThis paragraph is repeated later in the document.\n\n" \
+                "Unique middle content goes here.\n\nThis paragraph is repeated later in the document.\n\nContent"
+      File.write(File.join(temp_dir, 'test.md'), content)
+
+      without = described_class.new(temp_dir, include_metadata: true, include_tokens: true).generate
+      with = described_class.new(
+        temp_dir,
+        include_metadata: true,
+        include_tokens: true,
+        remove_duplicates: true
+      ).generate
+
+      expect(token_count(with)).to be < token_count(without)
+    end
   end
 
   describe 'excludes integration' do
