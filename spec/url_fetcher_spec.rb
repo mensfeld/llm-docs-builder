@@ -25,6 +25,45 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       expect(result).to eq('fetched content')
     end
 
+    it 'tags the body with the charset the response declares' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "Caf\xe9 https://e.com/a.html".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset=iso-8859-1')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent)
+      result = fetcher.fetch('https://example.com/page.md')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+      expect(result.encode(Encoding::UTF_8)).to eq('Café https://e.com/a.html')
+    end
+
+    it 'keeps the body BINARY when the declared charset name is unknown' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "Caf\xe9".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset=not-a-charset')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent)
+      result = fetcher.fetch('https://example.com/page.md')
+
+      expect(result.encoding).to eq(Encoding::BINARY)
+    end
+
     it 'follows redirects and logs when verbose' do
       http = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http)

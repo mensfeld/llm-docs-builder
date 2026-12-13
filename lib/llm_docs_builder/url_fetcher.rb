@@ -28,7 +28,7 @@ module LlmDocsBuilder
     #
     # @param url_string [String] URL to fetch
     # @param redirect_count [Integer] current redirect depth (internal use)
-    # @return [String] response body
+    # @return [String] response body, tagged with the charset the response declares when it is known
     # @raise [Errors::GenerationError] on invalid URLs, network failures, or redirect loops
     def fetch(url_string, redirect_count = 0)
       if redirect_count >= MAX_REDIRECTS
@@ -52,7 +52,7 @@ module LlmDocsBuilder
 
       case response
       when Net::HTTPSuccess
-        response.body
+        body_with_declared_encoding(response)
       when Net::HTTPRedirection
         redirect_url = absolute_redirect_url(uri, response['location'])
         log_redirect(redirect_url)
@@ -134,6 +134,20 @@ module LlmDocsBuilder
       return unless @verbose
 
       @output.puts("  Redirecting to #{url}...")
+    end
+
+    # Tag the body with the charset the response declares; Net::HTTP returns it BINARY
+    #
+    # @param response [Net::HTTPSuccess] successful response
+    # @return [String, nil] body, tagged with the declared encoding when its name is known
+    def body_with_declared_encoding(response)
+      body = response.body
+      charset = response.type_params['charset']
+      return body if body.nil? || charset.nil?
+
+      body.force_encoding(Encoding.find(charset))
+    rescue ArgumentError # Encoding.find raises this for charset names Ruby does not know
+      body
     end
   end
 end
