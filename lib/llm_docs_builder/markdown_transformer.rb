@@ -126,9 +126,13 @@ module LlmDocsBuilder
 
     # Load source content either from provided string or file path
     #
-    # @return [String] markdown content to transform
+    # @return [String] markdown content to transform, in UTF-8
     def load_content
       content = options[:content] ? options[:content].dup : File.read(file_path)
+      # Content can arrive BINARY (a Net::HTTP body with no declared charset) or in a declared
+      # encoding; the transformers' regexes are UTF-8. Invalid UTF-8 keeps failing downstream.
+      content = content.force_encoding(Encoding::UTF_8) if content.encoding == Encoding::BINARY
+      content = content.encode(Encoding::UTF_8) unless content.encoding == Encoding::UTF_8
       snippet = html_detector.detection_snippet(content)
 
       return content if html_detector.table_fragment?(snippet)
