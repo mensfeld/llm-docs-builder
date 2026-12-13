@@ -502,6 +502,36 @@ RSpec.describe 'bulk-transform command' do
     MD
   end
 
+  it 'converts absolute .html URLs inside typographic quotes' do
+    docs_dir = File.join(temp_dir, 'docs')
+    FileUtils.mkdir_p(docs_dir)
+
+    File.write(File.join(docs_dir, 'page.md'), <<~MD)
+      # Page
+
+      Read “https://e.com/a.html” and «https://e.com/b.html».
+      Keep `“https://e.com/c.html”` and https://e.com/d.html5.
+    MD
+
+    config_file = File.join(temp_dir, 'config.yml')
+    File.write(config_file, <<~YAML)
+      docs: #{docs_dir}
+      convert_urls: true
+    YAML
+
+    _, _stderr, status = run_cli('bulk-transform', '--config', config_file)
+
+    expect(status.success?).to be true
+
+    content = File.read(File.join(docs_dir, 'page.llm.md'))
+    expect(content).to eq(<<~MD.chomp)
+      # Page
+
+      Read “https://e.com/a.md” and «https://e.com/b.md».
+      Keep `“https://e.com/c.html”` and https://e.com/d.html5.
+    MD
+  end
+
   it 'converts absolute .html URLs in emphasis or quotes' do
     docs_dir = File.join(temp_dir, 'docs')
     FileUtils.mkdir_p(docs_dir)
