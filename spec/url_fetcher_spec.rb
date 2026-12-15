@@ -173,6 +173,46 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       expect(result.encoding).to eq(Encoding::BINARY)
     end
 
+    it 'keeps the body BINARY when the declared dummy charset has a UTF-8 converter' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      # unlike UTF-7, UTF-16 does have a UTF-8 converter; only the dummy check rejects it
+      body = String.new(encoding: Encoding::BINARY) << 'Caf' << 0xE9
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset=utf-16')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.md')
+
+      expect(result.encoding).to eq(Encoding::BINARY)
+    end
+
+    it 'keeps the body BINARY when Ruby has no UTF-8 converter for the declared charset' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      # Ruby knows Windows-1258 but cannot convert it to UTF-8, like the dummy UTF-7
+      body = "Caf\xE9 https://e.com/a.html".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset=windows-1258')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.md')
+
+      expect(result.encoding).to eq(Encoding::BINARY)
+    end
+
     it 'does not validate the body when validate_encoding is off' do
       http = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http)

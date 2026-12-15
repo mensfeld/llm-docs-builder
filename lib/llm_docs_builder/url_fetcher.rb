@@ -178,14 +178,21 @@ module LlmDocsBuilder
       )
     end
 
-    # Resolve a charset name; Ruby's dummy encodings (e.g. UTF-7) cannot decode content
+    # Resolve a charset name; the pipeline decodes the body with it to UTF-8, so Ruby must know it and be able to
+    # convert it (dummy encodings like UTF-7 and converter-less ones like Windows-1258 cannot decode content)
     #
     # @param charset [String] charset name from the response
-    # @return [Encoding, nil] the encoding, nil when the name is unknown or dummy
+    # @return [Encoding, nil] the encoding, nil when the name is unknown, dummy or unconvertible
     def usable_encoding(charset)
       encoding = Encoding.find(charset)
-      encoding unless encoding.dummy?
-    rescue ArgumentError # Encoding.find raises this for charset names Ruby does not know
+      return nil if encoding.dummy?
+      return encoding if encoding == Encoding::UTF_8 # the decode target, needs no converter
+
+      Encoding::Converter.new(encoding, Encoding::UTF_8)
+      encoding
+    rescue ArgumentError, Encoding::ConverterNotFoundError
+      # Encoding.find raises ArgumentError for names Ruby does not know, Converter.new for
+      # names it knows but has no UTF-8 converter for
       nil
     end
 
