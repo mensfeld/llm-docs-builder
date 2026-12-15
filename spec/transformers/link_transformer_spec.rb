@@ -756,6 +756,31 @@ RSpec.describe LlmDocsBuilder::Transformers::LinkTransformer do
         expect(result).to eq(%q(["https://x.io/a.md","https://x.io/b.md"] ['https://x.io/c.md','https://x.io/d.md']))
       end
 
+      it 'converts .html URLs inside typographic quotes' do
+        content = '“https://x.io/a.html” «https://x.io/b.html» ‘https://x.io/c.htm’ ' \
+                  "‹https://x.io/d.html› „https://x.io/e.html“\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(
+          '“https://x.io/a.md” «https://x.io/b.md» ‘https://x.io/c.md’ ' \
+          "‹https://x.io/d.md› „https://x.io/e.md“\n"
+        )
+      end
+
+      it 'converts .html URLs inside typographic quotes with punctuation before the closing quote' do
+        content = "See “https://x.io/a.html.” and «https://x.io/b.html», then https://x.io/c.html.\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq("See “https://x.io/a.md.” and «https://x.io/b.md», then https://x.io/c.md.\n")
+      end
+
+      it 'leaves .html URLs inside typographic quotes in code unchanged' do
+        content = "Use `“https://x.io/a.html”`.\n\n```\n«https://x.io/b.html»\n```\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
       it 'leaves .html followed by emphasis characters inside a URL unchanged' do
         content = 'See https://x.io/a.html_b https://x.io/c.html*d https://x.io/e.html~f https://x.io/g.html_.x'
         result = transformer.transform(content, convert_urls: true)

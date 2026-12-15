@@ -1,0 +1,137 @@
+# frozen_string_literal: true
+
+require 'socket'
+
+# `--url` fetches over real HTTP: Net::HTTP hands the body over BINARY. `transform` reads a
+# charset-less body as UTF-8 and rejects what it cannot decode; `compare` only counts bytes.
+RSpec.describe 'content encoding over --url' do
+  let(:cli_path) { File.expand_path('../../bin/llm-docs-builder', __dir__) }
+  let(:temp_dir) { Dir.mktmpdir }
+  let(:servers) { [] }
+
+  after do
+    FileUtils.rm_rf(temp_dir)
+    servers.each do |server, thread|
+      server.close
+      thread.join
+    end
+  end
+
+  def run_cli(*args)
+    cmd = "bundle exec #{cli_path} #{args.join(' ')}"
+    stdout, stderr, status = Open3.capture3(cmd)
+    [stdout, stderr, status]
+  end
+
+  # Serve one fixed response on a loopback port, to any number of requests, and return its URL
+  def serve(content_type, body)
+    server = TCPServer.new('127.0.0.1', 0)
+    thread = Thread.new do
+      loop do
+        client = server.accept
+        begin
+          loop do
+            line = client.gets
+            break if line.nil? || line.strip.empty?
+          end
+          client.print(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: #{content_type}\r\n",
+            "Content-Length: #{body.bytesize}\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            body
+          )
+        ensure
+          client.close
+        end
+      end
+    rescue IOError, Errno::ECONNRESET, Errno::EPIPE
+      nil
+    end
+    servers << [server, thread]
+    "http://127.0.0.1:#{server.addr[1]}/page.md"
+  end
+
+  def transform_config
+    config_file = File.join(temp_dir, 'config.yml')
+    File.write(config_file, "convert_urls: true\n")
+    config_file
+  end
+
+  context 'transform' do
+    it 'fails with a clear error when charset-less content is not valid UTF-8' do
+      url = serve('text/markdown', "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY))
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("Content from #{url} is not valid UTF-8 and declares no charset")
+    end
+
+    it 'fails with a clear error naming the declared charset that cannot decode the body' do
+      url = serve(
+        'text/markdown; charset=utf-8',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("Content from #{url} is not valid utf-8")
+    end
+
+    it 'fails with a clear error when the declared charset does not define a byte in the body' do
+      url = serve(
+        'text/markdown; charset=windows-1252',
+        "# Page\n\n\xE2\x80\x9D https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("Content from #{url} is not valid windows-1252")
+    end
+
+    it 'converts .html URLs in charset-less content that is valid UTF-8' do
+      url = serve('text/markdown', "# Page\n\nCafé https://e.com/a.html and “https://e.com/b.html”.\n")
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md', 'https://e.com/b.md')
+    end
+
+    it 'converts .html URLs in content served with a declared charset' do
+      url = serve(
+        'text/markdown; charset=iso-8859-1',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md', 'Café')
+    end
+
+    it 'converts .html URLs in content served with a charset Ruby cannot convert' do
+      url = serve('text/markdown; charset=windows-1258', "# Page\n\nSee https://e.com/a.html\n")
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md')
+    end
+  end
+
+  context 'compare' do
+    it 'reports on charset-less content that is not valid UTF-8' do
+      url = serve('text/markdown', "# Page\n\nCaf\xe9 page\n".dup.force_encoding(Encoding::BINARY))
+
+      _stdout, stderr, status = run_cli('compare', '--url', url)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stderr).to be_empty
+    end
+  end
+end

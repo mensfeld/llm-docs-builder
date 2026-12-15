@@ -15,21 +15,27 @@ module LlmDocsBuilder
     # Maximum number of redirects to follow
     MAX_REDIRECTS = 10
 
+    # Initialize a new URL fetcher
+    #
     # @param user_agent [String] HTTP user agent header value
     # @param verbose [Boolean] enable redirect logging
     # @param output [IO] IO stream used for redirect logging
-    def initialize(user_agent: DEFAULT_USER_AGENT, verbose: false, output: $stdout)
+    # @param validate_encoding [Boolean] raise when the body cannot be decoded with its declared
+    #   charset, or is not valid UTF-8 when the response declares none
+    def initialize(user_agent: DEFAULT_USER_AGENT, verbose: false, output: $stdout, validate_encoding: false)
       @user_agent = user_agent
       @verbose = verbose
       @output = output
+      @validate_encoding = validate_encoding
     end
 
     # Fetch remote URL content while following redirects.
     #
     # @param url_string [String] URL to fetch
     # @param redirect_count [Integer] current redirect depth (internal use)
-    # @return [String] response body
-    # @raise [Errors::GenerationError] on invalid URLs, network failures, or redirect loops
+    # @return [String] response body, tagged with the charset the response declares when it is known
+    # @raise [Errors::GenerationError] on invalid URLs, network failures or redirect loops;
+    #   with validate_encoding, also on a body that cannot be decoded with its declared charset
     def fetch(url_string, redirect_count = 0)
       if redirect_count >= MAX_REDIRECTS
         raise(
@@ -52,7 +58,7 @@ module LlmDocsBuilder
 
       case response
       when Net::HTTPSuccess
-        response.body
+        body_with_declared_encoding(response, url_string)
       when Net::HTTPRedirection
         redirect_url = absolute_redirect_url(uri, response['location'])
         log_redirect(redirect_url)
@@ -134,6 +140,74 @@ module LlmDocsBuilder
       return unless @verbose
 
       @output.puts("  Redirecting to #{url}...")
+    end
+
+    # Tag the body with the charset the response declares; Net::HTTP returns it BINARY
+    #
+    # @param response [Net::HTTPSuccess] successful response
+    # @param url_string [String] URL the body was fetched from
+    # @return [String, nil] body, tagged with the declared encoding when its name is known
+    # @raise [Errors::GenerationError] when validate_encoding is set and the body cannot be
+    #   decoded with its declared charset, or is not valid UTF-8 and no charset is declared
+    def body_with_declared_encoding(response, url_string)
+      body = response.body
+      charset = response.type_params['charset']
+
+      if charset
+        encoding = usable_encoding(charset)
+        return body unless encoding # unknown or undecodable charset name: keep the body BINARY
+
+        body.force_encoding(encoding)
+        return body unless @validate_encoding
+        return body if decodable?(body)
+
+        raise(
+          Errors::GenerationError,
+          "Content from #{url_string} is not valid #{charset}"
+        )
+      end
+
+      return body unless @validate_encoding
+
+      # The pipeline reads a charset-less body as UTF-8; fail here, where the URL is known.
+      return body if body.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+
+      raise(
+        Errors::GenerationError,
+        "Content from #{url_string} is not valid UTF-8 and declares no charset"
+      )
+    end
+
+    # Resolve a charset name; the pipeline decodes the body with it to UTF-8, so Ruby must know it and be able to
+    # convert it (dummy encodings like UTF-7 and converter-less ones like Windows-1258 cannot decode content)
+    #
+    # @param charset [String] charset name from the response
+    # @return [Encoding, nil] the encoding, nil when the name is unknown, dummy or unconvertible
+    def usable_encoding(charset)
+      encoding = Encoding.find(charset)
+      return nil if encoding.dummy?
+      return encoding if encoding == Encoding::UTF_8 # the decode target, needs no converter
+
+      Encoding::Converter.new(encoding, Encoding::UTF_8)
+      encoding
+    rescue ArgumentError, Encoding::ConverterNotFoundError
+      # Encoding.find raises ArgumentError for names Ruby does not know, Converter.new for
+      # names it knows but has no UTF-8 converter for
+      nil
+    end
+
+    # Whether the tagged body can be decoded to UTF-8, as the pipeline does; valid_encoding? accepts bytes
+    # undefined in single-byte encodings (0x9D in Windows-1252); encode skips validation for a body tagged UTF-8
+    #
+    # @param body [String] body tagged with its declared encoding
+    # @return [Boolean] true when the body decodes cleanly
+    def decodable?(body)
+      return false unless body.valid_encoding?
+
+      body.encode(Encoding::UTF_8)
+      true
+    rescue Encoding::InvalidByteSequenceError, Encoding::UndefinedConversionError
+      false
     end
   end
 end
