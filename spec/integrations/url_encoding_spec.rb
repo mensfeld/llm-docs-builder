@@ -81,6 +81,18 @@ RSpec.describe 'content encoding over --url' do
       expect(stderr).to include("Content from #{url} is not valid utf-8")
     end
 
+    it 'fails with a clear error when the declared charset does not define a byte in the body' do
+      url = serve(
+        'text/markdown; charset=windows-1252',
+        "# Page\n\n\xE2\x80\x9D https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("Content from #{url} is not valid windows-1252")
+    end
+
     it 'converts .html URLs in charset-less content that is valid UTF-8' do
       url = serve('text/markdown', "# Page\n\nCafé https://e.com/a.html and “https://e.com/b.html”.\n")
 

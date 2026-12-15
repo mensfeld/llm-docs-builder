@@ -159,7 +159,7 @@ module LlmDocsBuilder
 
         body.force_encoding(encoding)
         return body unless @validate_encoding
-        return body if body.valid_encoding?
+        return body if decodable?(body)
 
         raise(
           Errors::GenerationError,
@@ -187,6 +187,20 @@ module LlmDocsBuilder
       encoding unless encoding.dummy?
     rescue ArgumentError # Encoding.find raises this for charset names Ruby does not know
       nil
+    end
+
+    # Whether the tagged body can be decoded to UTF-8, as the pipeline does; valid_encoding? accepts bytes
+    # undefined in single-byte encodings (0x9D in Windows-1252); encode skips validation for a body tagged UTF-8
+    #
+    # @param body [String] body tagged with its declared encoding
+    # @return [Boolean] true when the body decodes cleanly
+    def decodable?(body)
+      return false unless body.valid_encoding?
+
+      body.encode(Encoding::UTF_8)
+      true
+    rescue Encoding::InvalidByteSequenceError, Encoding::UndefinedConversionError
+      false
     end
   end
 end
