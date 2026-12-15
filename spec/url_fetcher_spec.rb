@@ -181,7 +181,7 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:read_timeout=)
 
       # unlike UTF-7, UTF-16 does have a UTF-8 converter; only the dummy check rejects it
-      body = String.new(encoding: Encoding::BINARY) << 'Caf' << 0xE9
+      body = "Caf\xe9".dup.force_encoding(Encoding::BINARY)
       response = Net::HTTPSuccess.new('1.1', '200', 'OK')
       response.add_field('content-type', 'text/markdown; charset=utf-16')
       allow(response).to receive(:body).and_return(body)

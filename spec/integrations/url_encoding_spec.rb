@@ -113,6 +113,7 @@ RSpec.describe 'content encoding over --url' do
       expect(status.exitstatus).to eq(0)
       expect(stdout).to include('https://e.com/a.md', 'Café')
     end
+
     it 'converts .html URLs in content served with a charset Ruby cannot convert' do
       url = serve('text/markdown; charset=windows-1258', "# Page\n\nSee https://e.com/a.html\n")
 
