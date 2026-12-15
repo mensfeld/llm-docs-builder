@@ -29,7 +29,8 @@ module LlmDocsBuilder
     # @param url_string [String] URL to fetch
     # @param redirect_count [Integer] current redirect depth (internal use)
     # @return [String] response body, tagged with the charset the response declares when it is known
-    # @raise [Errors::GenerationError] on invalid URLs, network failures, or redirect loops
+    # @raise [Errors::GenerationError] on invalid URLs, network failures, redirect loops, or
+    #   a body that declares no charset and is not valid UTF-8
     def fetch(url_string, redirect_count = 0)
       if redirect_count >= MAX_REDIRECTS
         raise(
@@ -52,7 +53,7 @@ module LlmDocsBuilder
 
       case response
       when Net::HTTPSuccess
-        body_with_declared_encoding(response)
+        body_with_declared_encoding(response, url_string)
       when Net::HTTPRedirection
         redirect_url = absolute_redirect_url(uri, response['location'])
         log_redirect(redirect_url)
@@ -139,13 +140,25 @@ module LlmDocsBuilder
     # Tag the body with the charset the response declares; Net::HTTP returns it BINARY
     #
     # @param response [Net::HTTPSuccess] successful response
+    # @param url_string [String] URL the body was fetched from
     # @return [String, nil] body, tagged with the declared encoding when its name is known
-    def body_with_declared_encoding(response)
+    # @raise [Errors::GenerationError] if the body declares no charset and is not valid UTF-8
+    def body_with_declared_encoding(response, url_string)
       body = response.body
-      charset = response.type_params['charset']
-      return body if body.nil? || charset.nil?
+      return body if body.nil?
 
-      body.force_encoding(Encoding.find(charset))
+      charset = response.type_params['charset']
+      return body.force_encoding(Encoding.find(charset)) if charset
+
+      # The pipeline reads a charset-less body as UTF-8; fail here, where the URL is known.
+      unless body.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+        raise(
+          Errors::GenerationError,
+          "Content from #{url_string} is not valid UTF-8 and declares no charset"
+        )
+      end
+
+      body
     rescue ArgumentError # Encoding.find raises this for charset names Ruby does not know
       body
     end
