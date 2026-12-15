@@ -15,13 +15,18 @@ module LlmDocsBuilder
     # Maximum number of redirects to follow
     MAX_REDIRECTS = 10
 
+    # Initialize a new URL fetcher
+    #
     # @param user_agent [String] HTTP user agent header value
     # @param verbose [Boolean] enable redirect logging
     # @param output [IO] IO stream used for redirect logging
-    def initialize(user_agent: DEFAULT_USER_AGENT, verbose: false, output: $stdout)
+    # @param validate_encoding [Boolean] raise when the body cannot be decoded with its declared
+    #   charset, or is not valid UTF-8 when the response declares none
+    def initialize(user_agent: DEFAULT_USER_AGENT, verbose: false, output: $stdout, validate_encoding: false)
       @user_agent = user_agent
       @verbose = verbose
       @output = output
+      @validate_encoding = validate_encoding
     end
 
     # Fetch remote URL content while following redirects.
@@ -29,8 +34,8 @@ module LlmDocsBuilder
     # @param url_string [String] URL to fetch
     # @param redirect_count [Integer] current redirect depth (internal use)
     # @return [String] response body, tagged with the charset the response declares when it is known
-    # @raise [Errors::GenerationError] on invalid URLs, network failures, redirect loops, or
-    #   a body that declares no charset and is not valid UTF-8
+    # @raise [Errors::GenerationError] on invalid URLs, network failures or redirect loops;
+    #   with validate_encoding, also on a body that cannot be decoded with its declared charset
     def fetch(url_string, redirect_count = 0)
       if redirect_count >= MAX_REDIRECTS
         raise(
@@ -142,25 +147,46 @@ module LlmDocsBuilder
     # @param response [Net::HTTPSuccess] successful response
     # @param url_string [String] URL the body was fetched from
     # @return [String, nil] body, tagged with the declared encoding when its name is known
-    # @raise [Errors::GenerationError] if the body declares no charset and is not valid UTF-8
+    # @raise [Errors::GenerationError] when validate_encoding is set and the body cannot be
+    #   decoded with its declared charset, or is not valid UTF-8 and no charset is declared
     def body_with_declared_encoding(response, url_string)
       body = response.body
-      return body if body.nil?
-
       charset = response.type_params['charset']
-      return body.force_encoding(Encoding.find(charset)) if charset
 
-      # The pipeline reads a charset-less body as UTF-8; fail here, where the URL is known.
-      unless body.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+      if charset
+        encoding = usable_encoding(charset)
+        return body unless encoding # unknown or undecodable charset name: keep the body BINARY
+
+        body.force_encoding(encoding)
+        return body unless @validate_encoding
+        return body if body.valid_encoding?
+
         raise(
           Errors::GenerationError,
-          "Content from #{url_string} is not valid UTF-8 and declares no charset"
+          "Content from #{url_string} is not valid #{charset}"
         )
       end
 
-      body
+      return body unless @validate_encoding
+
+      # The pipeline reads a charset-less body as UTF-8; fail here, where the URL is known.
+      return body if body.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+
+      raise(
+        Errors::GenerationError,
+        "Content from #{url_string} is not valid UTF-8 and declares no charset"
+      )
+    end
+
+    # Resolve a charset name; Ruby's dummy encodings (e.g. UTF-7) cannot decode content
+    #
+    # @param charset [String] charset name from the response
+    # @return [Encoding, nil] the encoding, nil when the name is unknown or dummy
+    def usable_encoding(charset)
+      encoding = Encoding.find(charset)
+      encoding unless encoding.dummy?
     rescue ArgumentError # Encoding.find raises this for charset names Ruby does not know
-      body
+      nil
     end
   end
 end

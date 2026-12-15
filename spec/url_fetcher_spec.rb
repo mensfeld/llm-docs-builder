@@ -77,7 +77,7 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(response).to receive(:body).and_return(body)
       allow(http).to receive(:request).and_return(response)
 
-      fetcher = described_class.new(user_agent: user_agent)
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
 
       expect do
         fetcher.fetch('https://example.com/page.md')
@@ -100,11 +100,72 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(response).to receive(:body).and_return(body)
       allow(http).to receive(:request).and_return(response)
 
-      fetcher = described_class.new(user_agent: user_agent)
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
       result = fetcher.fetch('https://example.com/page.md')
 
       expect(result.encoding).to eq(Encoding::BINARY)
       expect(result.dup.force_encoding(Encoding::UTF_8)).to eq('Café https://e.com/a.html')
+    end
+
+    it 'raises a clear error naming the charset when the body is invalid in it' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "Caf\xe9 https://e.com/a.html".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset=utf-8')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.md')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.md is not valid utf-8'
+      )
+    end
+
+    it 'keeps the body BINARY when the declared charset is a dummy encoding' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "Caf\xe9".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset=utf-7')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.md')
+
+      expect(result.encoding).to eq(Encoding::BINARY)
+    end
+
+    it 'does not validate the body when validate_encoding is off' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "Caf\xe9".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset=utf-8')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent)
+      result = fetcher.fetch('https://example.com/page.md')
+
+      expect(result.encoding).to eq(Encoding::UTF_8)
     end
 
     it 'follows redirects and logs when verbose' do

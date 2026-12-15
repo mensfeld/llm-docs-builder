@@ -215,7 +215,7 @@ module LlmDocsBuilder
       content =
         if url
           puts "Fetching #{url}..." if merged_options[:verbose]
-          fetcher = LlmDocsBuilder::UrlFetcher.new(verbose: merged_options[:verbose])
+          fetcher = LlmDocsBuilder::UrlFetcher.new(verbose: merged_options[:verbose], validate_encoding: true)
           remote_content = fetcher.fetch(url)
           puts "Transforming content from #{url}..." if merged_options[:verbose]
           transform_options = merged_options.merge(content: remote_content, docs: nil, source_url: url)

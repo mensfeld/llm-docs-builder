@@ -2,9 +2,9 @@
 
 require 'socket'
 
-# `transform --url` fetches over real HTTP: Net::HTTP hands the body over BINARY and the
-# pipeline reads a charset-less body as UTF-8.
-RSpec.describe 'transform --url content encoding' do
+# `--url` fetches over real HTTP: Net::HTTP hands the body over BINARY. `transform` reads a
+# charset-less body as UTF-8 and rejects what it cannot decode; `compare` only counts bytes.
+RSpec.describe 'content encoding over --url' do
   let(:cli_path) { File.expand_path('../../bin/llm-docs-builder', __dir__) }
   let(:temp_dir) { Dir.mktmpdir }
   let(:servers) { [] }
@@ -23,26 +23,28 @@ RSpec.describe 'transform --url content encoding' do
     [stdout, stderr, status]
   end
 
-  # Serve one fixed response on a loopback port and return its URL
+  # Serve one fixed response on a loopback port, to any number of requests, and return its URL
   def serve(content_type, body)
     server = TCPServer.new('127.0.0.1', 0)
     thread = Thread.new do
-      client = server.accept
-      begin
-        loop do
-          line = client.gets
-          break if line.nil? || line.strip.empty?
+      loop do
+        client = server.accept
+        begin
+          loop do
+            line = client.gets
+            break if line.nil? || line.strip.empty?
+          end
+          client.print(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: #{content_type}\r\n",
+            "Content-Length: #{body.bytesize}\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            body
+          )
+        ensure
+          client.close
         end
-        client.print(
-          "HTTP/1.1 200 OK\r\n",
-          "Content-Type: #{content_type}\r\n",
-          "Content-Length: #{body.bytesize}\r\n",
-          "Connection: close\r\n",
-          "\r\n",
-          body
-        )
-      ensure
-        client.close
       end
     rescue IOError, Errno::ECONNRESET, Errno::EPIPE
       nil
@@ -51,39 +53,64 @@ RSpec.describe 'transform --url content encoding' do
     "http://127.0.0.1:#{server.addr[1]}/page.md"
   end
 
-  it 'fails with a clear error when charset-less content is not valid UTF-8' do
-    url = serve('text/markdown', "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY))
+  def transform_config
     config_file = File.join(temp_dir, 'config.yml')
     File.write(config_file, "convert_urls: true\n")
-
-    _stdout, stderr, status = run_cli('transform', '--url', url, '--config', config_file)
-
-    expect(status.exitstatus).to eq(1)
-    expect(stderr).to include("Content from #{url} is not valid UTF-8 and declares no charset")
+    config_file
   end
 
-  it 'converts .html URLs in charset-less content that is valid UTF-8' do
-    url = serve('text/markdown', "# Page\n\nCafé https://e.com/a.html and “https://e.com/b.html”.\n")
-    config_file = File.join(temp_dir, 'config.yml')
-    File.write(config_file, "convert_urls: true\n")
+  context 'transform' do
+    it 'fails with a clear error when charset-less content is not valid UTF-8' do
+      url = serve('text/markdown', "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY))
 
-    stdout, _stderr, status = run_cli('transform', '--url', url, '--config', config_file)
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
 
-    expect(status.exitstatus).to eq(0)
-    expect(stdout).to include('https://e.com/a.md', 'https://e.com/b.md')
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("Content from #{url} is not valid UTF-8 and declares no charset")
+    end
+
+    it 'fails with a clear error naming the declared charset that cannot decode the body' do
+      url = serve(
+        'text/markdown; charset=utf-8',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("Content from #{url} is not valid utf-8")
+    end
+
+    it 'converts .html URLs in charset-less content that is valid UTF-8' do
+      url = serve('text/markdown', "# Page\n\nCafé https://e.com/a.html and “https://e.com/b.html”.\n")
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md', 'https://e.com/b.md')
+    end
+
+    it 'converts .html URLs in content served with a declared charset' do
+      url = serve(
+        'text/markdown; charset=iso-8859-1',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md', 'Café')
+    end
   end
 
-  it 'converts .html URLs in content served with a declared charset' do
-    url = serve(
-      'text/markdown; charset=iso-8859-1',
-      "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
-    )
-    config_file = File.join(temp_dir, 'config.yml')
-    File.write(config_file, "convert_urls: true\n")
+  context 'compare' do
+    it 'reports on charset-less content that is not valid UTF-8' do
+      url = serve('text/markdown', "# Page\n\nCaf\xe9 page\n".dup.force_encoding(Encoding::BINARY))
 
-    stdout, _stderr, status = run_cli('transform', '--url', url, '--config', config_file)
+      _stdout, stderr, status = run_cli('compare', '--url', url)
 
-    expect(status.exitstatus).to eq(0)
-    expect(stdout).to include('https://e.com/a.md', 'Café')
+      expect(status.exitstatus).to eq(0)
+      expect(stderr).to be_empty
+    end
   end
 end
