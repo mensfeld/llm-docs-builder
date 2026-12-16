@@ -182,6 +182,766 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       expect(result.encoding).to eq(Encoding::BINARY)
     end
 
+    it 'tags the body with the charset declared in an HTML meta charset tag' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta charset="iso-8859-1"></head>' \
+             "<body>Caf\xe9</body></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+      expect(result.encode(Encoding::UTF_8)).to eq(
+        '<html><head><meta charset="iso-8859-1"></head><body>Café</body></html>'
+      )
+    end
+
+    it 'tags the body with the unquoted charset declared in an HTML meta charset tag' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset=iso-8859-1><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'tags the body with the single-quoted charset declared in an HTML meta charset tag' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset='iso-8859-1'><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'tags the body with the charset declared in an uppercase HTML meta charset tag' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><META CHARSET=\"iso-8859-1\"><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'tags the body with the charset declared with spaces around the equals sign' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta charset = "iso-8859-1">' \
+             "<p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'tags the body with the charset declared with a lone leading quote' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      # the closing quote is missing: the > ends the value, the stray quote must not pollute the name
+      body = "<html><head><meta charset=\"iso-8859-1><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'tags the body with the charset declared in a self-closing meta tag' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset=iso-8859-1/><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'tags the body with the charset declared in an HTML meta http-equiv Content-Type tag' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">' \
+             "<p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'tags the body with the charset declared before the http-equiv attribute' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta content="text/html; charset=iso-8859-1" http-equiv="Content-Type">' \
+             "<p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'ignores a charset inside the content attribute of a meta tag without http-equiv' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta name="description" content="charset=iso-8859-1">' \
+             "<p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid UTF-8 and declares no charset'
+      )
+    end
+
+    it 'ignores a meta charset inside an HTML comment' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><!-- <meta charset="iso-8859-1"> -->' \
+             "<p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid UTF-8 and declares no charset'
+      )
+    end
+
+    it 'ignores a meta charset past the first 1024 bytes' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "#{'a' * 1_100}<meta charset=\"iso-8859-1\"><p>Caf\xe9>".force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid UTF-8 and declares no charset'
+      )
+    end
+
+    it 'keeps the body BINARY when the header charset is unusable even if a meta tag declares one' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset=\"iso-8859-1\"><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html; charset=utf-7')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::BINARY)
+    end
+
+    it 'prefers the header charset over one declared in an HTML meta tag' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset=\"iso-8859-1\"><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html; charset=utf-8')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid utf-8'
+      )
+    end
+
+    it 'raises a clear error when the meta charset is utf-8 and the body is not valid UTF-8' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset=\"utf-8\"><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid utf-8'
+      )
+    end
+
+    it 'raises a clear error when the meta charset does not define a byte in the body' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      # every byte is "valid" in a single-byte encoding, but 0x9D is undefined in Windows-1252
+      body = "<html><head><meta charset=\"windows-1252\"><p>Caf\x9D</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid windows-1252'
+      )
+    end
+
+    it 'raises a clear error naming the unsupported meta charset when the body is not valid UTF-8' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset=\"utf-7\"><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid UTF-8 and declares an unsupported charset utf-7'
+      )
+    end
+
+    it 'keeps the body BINARY when the meta charset is unsupported and the body is valid UTF-8' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta charset="utf-7"><p>Café</p></html>'.dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::BINARY)
+    end
+
+    it 'does not scan for a meta charset outside HTML media types' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset=\"iso-8859-1\"><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.md')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.md is not valid UTF-8 and declares no charset'
+      )
+    end
+
+    it 'tags the body with the meta charset when validate_encoding is off' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset=\"iso-8859-1\"><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'reads the meta charset when the Content-Type header uses a mixed-case media type' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset=\"iso-8859-1\"><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'Text/HTML')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'reads the meta charset on an application/xhtml+xml response' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset=\"iso-8859-1\"><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'application/xhtml+xml')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'ignores a meta tag cut by the prescan window' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      # the closing > falls past byte 1024 and the value is cut to iso-8859-1: the prescan
+      # aborts at the end of input, so a truncated name must not decode the body
+      body = "#{'a' * 999}<meta charset=\"iso-8859-15\"><p>Caf\xe9</p>".force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid UTF-8 and declares no charset'
+      )
+    end
+
+    it 'finds a meta tag closed just inside the prescan window' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "#{'a' * 990}<meta charset=\"iso-8859-1\"><p>Caf\xe9</p>".force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'ignores a meta charset after an unclosed comment' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><!-- build metadata\n<meta charset=\"iso-8859-1\"><p>Caf" \
+             "\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid UTF-8 and declares no charset'
+      )
+    end
+
+    it 'finds a meta charset between two comments' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><!-- a --><meta charset="iso-8859-1"><!-- b --><p>Caf' \
+             "\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'decodes a meta charset that is not ASCII-compatible as UTF-8' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      # an ASCII meta tag proves the body is ASCII-compatible, so UTF-16 from meta is always wrong
+      body = '<html><head><meta charset="utf-16le"><p>Café</p></html>'.dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::UTF_8)
+      expect(result).to eq('<html><head><meta charset="utf-16le"><p>Café</p></html>')
+    end
+
+    it 'reads a charset with no space after the semicolon in an http-equiv content value' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta http-equiv="Content-Type" content="text/html;charset=iso-8859-1">' \
+             "<p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'reads a charset right after the opening quote of an http-equiv content value' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta http-equiv="Content-Type" content="charset=iso-8859-1">' \
+             "<p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'reads an http-equiv attribute without quotes' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta http-equiv=Content-Type content="text/html; charset=iso-8859-1">' \
+             "<p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'uses the first meta charset when a page declares two' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta charset="iso-8859-1"><meta charset="utf-8"><p>Caf' \
+             "\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'ignores a data-charset attribute' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta name="x" data-charset="iso-8859-1"><p>Caf' \
+             "\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid UTF-8 and declares no charset'
+      )
+    end
+
+    it 'does not treat a data-content attribute as the content attribute' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><meta data-content="charset=iso-8859-1"><p>Caf' \
+             "\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'reads a charset with leading whitespace inside the quotes' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "<html><head><meta charset=\" iso-8859-1\"><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'rescans past a tag left unclosed by an inner <' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      # the body excludes < so the first tag fails and the real one after it is found;
+      # a pattern allowing < would swallow both into one tag and read utf-8<meta as the name
+      body = '<html><head><meta charset=utf-8<meta charset="iso-8859-1"><p>Caf' \
+             "\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+    end
+
+    it 'ignores a tag whose name only starts with meta' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = '<html><head><metadata charset="iso-8859-1"><p>Caf' \
+             "\xe9</p></metadata></html>".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid UTF-8 and declares no charset'
+      )
+    end
+
     it 'raises a clear error when the body is not valid UTF-8 and no charset is declared' do
       http = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http)

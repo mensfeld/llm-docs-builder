@@ -21,7 +21,8 @@ module LlmDocsBuilder
     # @param verbose [Boolean] enable redirect logging
     # @param output [IO] IO stream used for redirect logging
     # @param validate_encoding [Boolean] raise when the body cannot be decoded with its declared
-    #   charset, or is not valid UTF-8 when the response declares none
+    #   charset, or is not valid UTF-8 when neither the response nor, for HTML, its meta tags
+    #   declare one
     def initialize(user_agent: DEFAULT_USER_AGENT, verbose: false, output: $stdout, validate_encoding: false)
       @user_agent = user_agent
       @verbose = verbose
@@ -33,7 +34,8 @@ module LlmDocsBuilder
     #
     # @param url_string [String] URL to fetch
     # @param redirect_count [Integer] current redirect depth (internal use)
-    # @return [String] response body, tagged with the charset the response declares when it is known
+    # @return [String] response body, tagged with the charset the response declares, or for HTML
+    #   its meta tags declare, when it is known
     # @raise [Errors::GenerationError] on invalid URLs, network failures or redirect loops;
     #   with validate_encoding, also on a body that cannot be decoded with its declared charset
     def fetch(url_string, redirect_count = 0)
@@ -79,6 +81,39 @@ module LlmDocsBuilder
     end
 
     private
+
+    # The HTML spec prescans only the first 1024 bytes of a page for a meta charset declaration
+    META_PRESCAN_BYTES = 1024
+    private_constant :META_PRESCAN_BYTES
+
+    # Media types whose bodies can declare a charset in a meta tag
+    HTML_MEDIA_TYPES = %w[text/html application/xhtml+xml].freeze
+    private_constant :HTML_MEDIA_TYPES
+
+    # Matches an HTML comment, including one left unclosed at the end of the prescan
+    HTML_COMMENT_PATTERN = /<!--.*?(?:-->|\z)/m
+    private_constant :HTML_COMMENT_PATTERN
+
+    # Matches a meta tag closed inside the window; the HTML prescan aborts at the end of input,
+    # so a tag cut by the window must not match. The body excludes < so a run of <meta prefixes
+    # cannot each scan to the window end (CodeQL polynomial-regex alert)
+    META_TAG_PATTERN = %r{<meta[\s/][^><]*>}i
+    private_constant :META_TAG_PATTERN
+
+    # Matches a charset attribute or parameter and captures its value without quotes or
+    # delimiters. The quote and its whitespace form one optional group: two adjacent \s* would
+    # let a whitespace run split many ways (CodeQL polynomial-regex alert)
+    META_CHARSET_PATTERN = %r{[\s/;"']charset\s*=\s*(?:["']\s*)?([^\s"'>/;]+)}i
+    private_constant :META_CHARSET_PATTERN
+
+    # Matches a content attribute on a meta tag
+    META_CONTENT_ATTRIBUTE_PATTERN = /\scontent\s*=/i
+    private_constant :META_CONTENT_ATTRIBUTE_PATTERN
+
+    # Matches an http-equiv attribute declaring the Content-Type header; the quote group keeps
+    # whitespace runs unambiguously split (CodeQL polynomial-regex alert)
+    META_HTTP_EQUIV_CONTENT_TYPE_PATTERN = /http-equiv\s*=\s*(?:["']\s*)?content-type/i
+    private_constant :META_HTTP_EQUIV_CONTENT_TYPE_PATTERN
 
     # Validate and parse URL string
     #
@@ -142,31 +177,36 @@ module LlmDocsBuilder
       @output.puts("  Redirecting to #{url}...")
     end
 
-    # Tag the body with the charset the response declares; Net::HTTP returns it BINARY
+    # Tag the body with the charset the response declares, or for HTML its meta tags declare;
+    # Net::HTTP returns the body BINARY
     #
     # @param response [Net::HTTPSuccess] successful response
     # @param url_string [String] URL the body was fetched from
     # @return [String, nil] body, tagged with the declared encoding when its name is known
     # @raise [Errors::GenerationError] when validate_encoding is set and the body cannot be
-    #   decoded with its declared charset, or is not valid UTF-8 and no charset is declared
+    #   decoded with its declared charset, or is not valid UTF-8 and no usable charset is declared
     def body_with_declared_encoding(response, url_string)
       body = response.body
       charset = response.type_params['charset']
       # RFC 9110 allows a quoted-string parameter value and Net::HTTP keeps its quotes
       charset = charset[1..-2] if charset&.start_with?('"') && charset.end_with?('"') && charset.length > 1
+      declared_in_header = !charset.nil?
+      charset ||= meta_charset(response, body)
 
       if charset
         encoding = usable_encoding(charset)
-        return body unless encoding # unknown or undecodable charset name: keep the body BINARY
+        if encoding
+          body.force_encoding(encoding)
+          return body unless @validate_encoding
+          return body if decodable?(body)
 
-        body.force_encoding(encoding)
-        return body unless @validate_encoding
-        return body if decodable?(body)
+          raise(
+            Errors::GenerationError,
+            "Content from #{url_string} is not valid #{charset}"
+          )
+        end
 
-        raise(
-          Errors::GenerationError,
-          "Content from #{url_string} is not valid #{charset}"
-        )
+        return body if declared_in_header # unknown or undecodable header charset name: keep the body BINARY
       end
 
       return body unless @validate_encoding
@@ -174,16 +214,51 @@ module LlmDocsBuilder
       # The pipeline reads a charset-less body as UTF-8; fail here, where the URL is known.
       return body if body.dup.force_encoding(Encoding::UTF_8).valid_encoding?
 
+      if charset
+        raise(
+          Errors::GenerationError,
+          "Content from #{url_string} is not valid UTF-8 and declares an unsupported charset #{charset}"
+        )
+      end
+
       raise(
         Errors::GenerationError,
         "Content from #{url_string} is not valid UTF-8 and declares no charset"
       )
     end
 
+    # Read the charset an HTML page declares in its meta tags; the body arrives BINARY, so scan
+    # it as bytes. Mirrors the HTML prescan: only the first bytes, comments skipped, first
+    # declaration wins. A charset inside a content attribute only counts on an http-equiv tag.
+    #
+    # @param response [Net::HTTPSuccess] successful response
+    # @param body [String] response body, BINARY
+    # @return [String, nil] declared charset name, a non-ASCII-compatible one reported as
+    #   UTF-8; nil when the media type is not HTML or no meta tag declares one
+    def meta_charset(response, body)
+      return nil unless HTML_MEDIA_TYPES.include?(response.content_type&.downcase)
+
+      prefix = body.byteslice(0, META_PRESCAN_BYTES).gsub(HTML_COMMENT_PATTERN, '')
+      prefix.scan(META_TAG_PATTERN).each do |tag|
+        charset = tag[META_CHARSET_PATTERN, 1]
+        next unless charset
+        next if tag[META_CONTENT_ATTRIBUTE_PATTERN] && !tag[META_HTTP_EQUIV_CONTENT_TYPE_PATTERN]
+
+        # the ASCII prescan found the tag, so the body is ASCII-compatible; a meta charset that
+        # is not (UTF-16/32) is always wrong and the HTML spec decodes such a page as UTF-8
+        encoding = usable_encoding(charset)
+        return Encoding::UTF_8.name if encoding && !encoding.ascii_compatible?
+
+        return charset
+      end
+
+      nil
+    end
+
     # Resolve a charset name; the pipeline decodes the body with it to UTF-8, so Ruby must know it and be able to
     # convert it (dummy encodings like UTF-7 and converter-less ones like Windows-1258 cannot decode content)
     #
-    # @param charset [String] charset name from the response
+    # @param charset [String] charset name declared by the response or its meta tags
     # @return [Encoding, nil] the encoding, nil when the name is unknown, dummy or unconvertible
     def usable_encoding(charset)
       encoding = Encoding.find(charset)
