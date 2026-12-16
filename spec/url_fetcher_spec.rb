@@ -45,6 +45,46 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       expect(result.encode(Encoding::UTF_8)).to eq('Café https://e.com/a.html')
     end
 
+    it 'tags the body with the quoted charset the response declares' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "Caf\xe9 https://e.com/a.html".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset="iso-8859-1"')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent)
+      result = fetcher.fetch('https://example.com/page.md')
+
+      expect(result.encoding).to eq(Encoding::ISO_8859_1)
+      expect(result.encode(Encoding::UTF_8)).to eq('Café https://e.com/a.html')
+    end
+
+    it 'tags the body with the quoted UTF-8 charset when the body is valid UTF-8' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = 'Café https://e.com/a.html'.dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset="utf-8"')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.md')
+
+      expect(result.encoding).to eq(Encoding::UTF_8)
+      expect(result).to eq('Café https://e.com/a.html')
+    end
+
     it 'keeps the body BINARY when the declared charset name is unknown' do
       http = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http)
@@ -55,6 +95,63 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       body = "Caf\xe9".dup.force_encoding(Encoding::BINARY)
       response = Net::HTTPSuccess.new('1.1', '200', 'OK')
       response.add_field('content-type', 'text/markdown; charset=not-a-charset')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent)
+      result = fetcher.fetch('https://example.com/page.md')
+
+      expect(result.encoding).to eq(Encoding::BINARY)
+    end
+
+    it 'keeps the body BINARY when the quoted charset name is unknown' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "Caf\xe9".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset="not-a-charset"')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent)
+      result = fetcher.fetch('https://example.com/page.md')
+
+      expect(result.encoding).to eq(Encoding::BINARY)
+    end
+
+    it 'keeps the body BINARY when the charset quotes are unbalanced' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "Caf\xe9".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset="utf-8')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent)
+      result = fetcher.fetch('https://example.com/page.md')
+
+      expect(result.encoding).to eq(Encoding::BINARY)
+    end
+
+    it 'keeps the body BINARY when the quoted charset is empty' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "Caf\xe9".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset=""')
       allow(response).to receive(:body).and_return(body)
       allow(http).to receive(:request).and_return(response)
 
@@ -117,6 +214,29 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       body = "Caf\xe9 https://e.com/a.html".dup.force_encoding(Encoding::BINARY)
       response = Net::HTTPSuccess.new('1.1', '200', 'OK')
       response.add_field('content-type', 'text/markdown; charset=utf-8')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.md')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.md is not valid utf-8'
+      )
+    end
+
+    it 'raises a clear error naming the unquoted charset when the body is invalid in a quoted charset' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "Caf\xe9 https://e.com/a.html".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset="utf-8"')
       allow(response).to receive(:body).and_return(body)
       allow(http).to receive(:request).and_return(response)
 

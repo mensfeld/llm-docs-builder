@@ -152,6 +152,8 @@ module LlmDocsBuilder
     def body_with_declared_encoding(response, url_string)
       body = response.body
       charset = response.type_params['charset']
+      # RFC 9110 allows a quoted-string parameter value and Net::HTTP keeps its quotes
+      charset = charset[1..-2] if charset&.start_with?('"') && charset.end_with?('"') && charset.length > 1
 
       if charset
         encoding = usable_encoding(charset)
