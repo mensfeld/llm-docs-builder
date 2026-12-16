@@ -650,8 +650,9 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:open_timeout=)
       allow(http).to receive(:read_timeout=)
 
-      # the closing > falls past byte 1024: the prescan aborts at the end of input
-      body = "#{'a' * 1_015}<meta charset=\"iso-8859-15\"><p>Caf\xe9</p>".force_encoding(Encoding::BINARY)
+      # the closing > falls past byte 1024 and the value is cut to iso-8859-1: the prescan
+      # aborts at the end of input, so a truncated name must not decode the body
+      body = "#{'a' * 999}<meta charset=\"iso-8859-15\"><p>Caf\xe9</p>".force_encoding(Encoding::BINARY)
       response = Net::HTTPSuccess.new('1.1', '200', 'OK')
       response.add_field('content-type', 'text/html')
       allow(response).to receive(:body).and_return(body)
