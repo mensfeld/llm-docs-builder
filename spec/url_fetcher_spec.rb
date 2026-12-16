@@ -718,7 +718,7 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:open_timeout=)
       allow(http).to receive(:read_timeout=)
 
-      body = "<html><head><!-- a --><meta charset=\"iso-8859-1\"><!-- b --><p>Caf" \
+      body = '<html><head><!-- a --><meta charset="iso-8859-1"><!-- b --><p>Caf' \
              "\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
       response = Net::HTTPSuccess.new('1.1', '200', 'OK')
       response.add_field('content-type', 'text/html')
@@ -819,7 +819,7 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:open_timeout=)
       allow(http).to receive(:read_timeout=)
 
-      body = "<html><head><meta charset=\"iso-8859-1\"><meta charset=\"utf-8\"><p>Caf" \
+      body = '<html><head><meta charset="iso-8859-1"><meta charset="utf-8"><p>Caf' \
              "\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
       response = Net::HTTPSuccess.new('1.1', '200', 'OK')
       response.add_field('content-type', 'text/html')
@@ -839,7 +839,7 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:open_timeout=)
       allow(http).to receive(:read_timeout=)
 
-      body = "<html><head><meta name=\"x\" data-charset=\"iso-8859-1\"><p>Caf" \
+      body = '<html><head><meta name="x" data-charset="iso-8859-1"><p>Caf' \
              "\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
       response = Net::HTTPSuccess.new('1.1', '200', 'OK')
       response.add_field('content-type', 'text/html')
@@ -863,7 +863,7 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:open_timeout=)
       allow(http).to receive(:read_timeout=)
 
-      body = "<html><head><meta data-content=\"charset=iso-8859-1\"><p>Caf" \
+      body = '<html><head><meta data-content="charset=iso-8859-1"><p>Caf' \
              "\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
       response = Net::HTTPSuccess.new('1.1', '200', 'OK')
       response.add_field('content-type', 'text/html')
@@ -902,7 +902,7 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:open_timeout=)
       allow(http).to receive(:read_timeout=)
 
-      body = "<html><head><metadata charset=\"iso-8859-1\"><p>Caf" \
+      body = '<html><head><metadata charset="iso-8859-1"><p>Caf' \
              "\xe9</p></metadata></html>".dup.force_encoding(Encoding::BINARY)
       response = Net::HTTPSuccess.new('1.1', '200', 'OK')
       response.add_field('content-type', 'text/html')
