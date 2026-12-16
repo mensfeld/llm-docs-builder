@@ -95,20 +95,24 @@ module LlmDocsBuilder
     private_constant :HTML_COMMENT_PATTERN
 
     # Matches a meta tag closed inside the window; the HTML prescan aborts at the end of input,
-    # so a tag cut by the window must not match
-    META_TAG_PATTERN = %r{<meta[\s/][^>]*>}i
+    # so a tag cut by the window must not match. The body excludes < so a run of <meta prefixes
+    # cannot each scan to the window end (CodeQL polynomial-regex alert)
+    META_TAG_PATTERN = %r{<meta[\s/][^><]*>}i
     private_constant :META_TAG_PATTERN
 
-    # Matches a charset attribute or parameter and captures its value without quotes or delimiters
-    META_CHARSET_PATTERN = %r{[\s/;"']charset\s*=\s*["']?\s*([^\s"'>/;]+)}i
+    # Matches a charset attribute or parameter and captures its value without quotes or
+    # delimiters. The quote and its whitespace form one optional group: two adjacent \s* would
+    # let a whitespace run split many ways (CodeQL polynomial-regex alert)
+    META_CHARSET_PATTERN = %r{[\s/;"']charset\s*=\s*(?:["']\s*)?([^\s"'>/;]+)}i
     private_constant :META_CHARSET_PATTERN
 
     # Matches a content attribute on a meta tag
     META_CONTENT_ATTRIBUTE_PATTERN = /\scontent\s*=/i
     private_constant :META_CONTENT_ATTRIBUTE_PATTERN
 
-    # Matches an http-equiv attribute declaring the Content-Type header
-    META_HTTP_EQUIV_CONTENT_TYPE_PATTERN = /http-equiv\s*=\s*["']?\s*content-type/i
+    # Matches an http-equiv attribute declaring the Content-Type header; the quote group keeps
+    # whitespace runs unambiguously split (CodeQL polynomial-regex alert)
+    META_HTTP_EQUIV_CONTENT_TYPE_PATTERN = /http-equiv\s*=\s*(?:["']\s*)?content-type/i
     private_constant :META_HTTP_EQUIV_CONTENT_TYPE_PATTERN
 
     # Validate and parse URL string
