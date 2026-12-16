@@ -222,7 +222,7 @@ RSpec.describe 'content encoding over --url' do
     it 'estimates tokens from the decoded text for an HTML page declaring a UTF-8 meta charset' do
       url = serve(
         'text/html',
-        "<html><head><meta charset=\"utf-8\"></head><body><p>Żółw gęsty jąka źdźbło na fuksji</p></body></html>"
+        '<html><head><meta charset="utf-8"></head><body><p>Żółw gęsty jąka źdźbło na fuksji</p></body></html>'
           .dup.force_encoding(Encoding::BINARY)
       )
 

@@ -191,13 +191,6 @@ module LlmDocsBuilder
 
       if charset
         encoding = usable_encoding(charset)
-        # The ASCII prescan found the tag, so the body is ASCII-compatible; a meta charset that
-        # is not (UTF-16/32) is always wrong and the HTML spec decodes such a page as UTF-8
-        if encoding && !declared_in_header && !encoding.ascii_compatible?
-          encoding = Encoding::UTF_8
-          charset = Encoding::UTF_8.name
-        end
-
         if encoding
           body.force_encoding(encoding)
           return body unless @validate_encoding
@@ -236,8 +229,8 @@ module LlmDocsBuilder
     #
     # @param response [Net::HTTPSuccess] successful response
     # @param body [String] response body, BINARY
-    # @return [String, nil] declared charset name, nil when the media type is not HTML or no
-    #   meta tag declares one
+    # @return [String, nil] declared charset name, a non-ASCII-compatible one reported as
+    #   UTF-8; nil when the media type is not HTML or no meta tag declares one
     def meta_charset(response, body)
       return nil unless HTML_MEDIA_TYPES.include?(response.content_type&.downcase)
 
@@ -246,6 +239,11 @@ module LlmDocsBuilder
         charset = tag[META_CHARSET_PATTERN, 1]
         next unless charset
         next if tag[META_CONTENT_ATTRIBUTE_PATTERN] && !tag[META_HTTP_EQUIV_CONTENT_TYPE_PATTERN]
+
+        # the ASCII prescan found the tag, so the body is ASCII-compatible; a meta charset that
+        # is not (UTF-16/32) is always wrong and the HTML spec decodes such a page as UTF-8
+        encoding = usable_encoding(charset)
+        return Encoding::UTF_8.name if encoding && !encoding.ascii_compatible?
 
         return charset
       end
