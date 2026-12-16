@@ -94,8 +94,9 @@ module LlmDocsBuilder
     HTML_COMMENT_PATTERN = /<!--.*?(?:-->|\z)/m
     private_constant :HTML_COMMENT_PATTERN
 
-    # Matches an opening meta tag
-    META_TAG_PATTERN = %r{<meta[\s/][^>]*>?}i
+    # Matches a meta tag closed inside the window; the HTML prescan aborts at the end of input,
+    # so a tag cut by the window must not match
+    META_TAG_PATTERN = %r{<meta[\s/][^>]*>}i
     private_constant :META_TAG_PATTERN
 
     # Matches a charset attribute or parameter and captures its value without quotes or delimiters
@@ -190,6 +191,13 @@ module LlmDocsBuilder
 
       if charset
         encoding = usable_encoding(charset)
+        # The ASCII prescan found the tag, so the body is ASCII-compatible; a meta charset that
+        # is not (UTF-16/32) is always wrong and the HTML spec decodes such a page as UTF-8
+        if encoding && !declared_in_header && !encoding.ascii_compatible?
+          encoding = Encoding::UTF_8
+          charset = Encoding::UTF_8.name
+        end
+
         if encoding
           body.force_encoding(encoding)
           return body unless @validate_encoding
@@ -231,7 +239,7 @@ module LlmDocsBuilder
     # @return [String, nil] declared charset name, nil when the media type is not HTML or no
     #   meta tag declares one
     def meta_charset(response, body)
-      return nil unless HTML_MEDIA_TYPES.include?(response.content_type)
+      return nil unless HTML_MEDIA_TYPES.include?(response.content_type&.downcase)
 
       prefix = body.byteslice(0, META_PRESCAN_BYTES).gsub(HTML_COMMENT_PATTERN, '')
       prefix.scan(META_TAG_PATTERN).each do |tag|

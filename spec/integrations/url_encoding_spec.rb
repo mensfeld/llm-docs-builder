@@ -218,5 +218,19 @@ RSpec.describe 'content encoding over --url' do
       expect(status.exitstatus).to eq(0)
       expect(stderr).to be_empty
     end
+
+    it 'estimates tokens from the decoded text for an HTML page declaring a UTF-8 meta charset' do
+      url = serve(
+        'text/html',
+        "<html><head><meta charset=\"utf-8\"></head><body><p>Żółw gęsty jąka źdźbło na fuksji</p></body></html>"
+          .dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('compare', '--url', url)
+
+      expect(status.exitstatus).to eq(0)
+      # 100 characters, not the 108 raw bytes a BINARY body would count
+      expect(stdout).to include('(~25 tokens)')
+    end
   end
 end
