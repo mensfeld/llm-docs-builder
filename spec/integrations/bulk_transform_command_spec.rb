@@ -532,6 +532,40 @@ RSpec.describe 'bulk-transform command' do
     MD
   end
 
+  it 'converts absolute .html URLs followed by no-break spaces, an ellipsis, an em dash or CJK closers' do
+    docs_dir = File.join(temp_dir, 'docs')
+    FileUtils.mkdir_p(docs_dir)
+
+    File.write(File.join(docs_dir, 'page.md'), <<~MD)
+      # Page
+
+      Read «https://e.com/a.html\u{00A0}» and see https://e.com/b.html….
+      See https://e.com/c.html\u{202F}next and https://e.com/d.html—end.
+      Keep 「https://e.com/e.html」, （https://e.com/f.html） and `«https://e.com/g.html\u{00A0}»`.
+      Keep https://e.com/h.html5.
+    MD
+
+    config_file = File.join(temp_dir, 'config.yml')
+    File.write(config_file, <<~YAML)
+      docs: #{docs_dir}
+      convert_urls: true
+    YAML
+
+    _, _stderr, status = run_cli('bulk-transform', '--config', config_file)
+
+    expect(status.success?).to be true
+
+    content = File.read(File.join(docs_dir, 'page.llm.md'))
+    expect(content).to eq(<<~MD.chomp)
+      # Page
+
+      Read «https://e.com/a.md\u{00A0}» and see https://e.com/b.md….
+      See https://e.com/c.md\u{202F}next and https://e.com/d.md—end.
+      Keep 「https://e.com/e.md」, （https://e.com/f.md） and `«https://e.com/g.html\u{00A0}»`.
+      Keep https://e.com/h.html5.
+    MD
+  end
+
   it 'converts absolute .html URLs in emphasis or quotes' do
     docs_dir = File.join(temp_dir, 'docs')
     FileUtils.mkdir_p(docs_dir)

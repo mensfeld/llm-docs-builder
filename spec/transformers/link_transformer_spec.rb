@@ -781,6 +781,55 @@ RSpec.describe LlmDocsBuilder::Transformers::LinkTransformer do
         expect(result).to eq(content)
       end
 
+      it 'converts a .html URL followed by a non-breaking space' do
+        content = "«https://x.io/a.html\u{00A0}» See https://x.io/b.html\u{00A0}end\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq("«https://x.io/a.md\u{00A0}» See https://x.io/b.md\u{00A0}end\n")
+      end
+
+      it 'converts a .html URL followed by a narrow no-break space' do
+        content = "«https://x.io/a.html\u{202F}» See https://x.io/b.html\u{202F}end\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq("«https://x.io/a.md\u{202F}» See https://x.io/b.md\u{202F}end\n")
+      end
+
+      it 'converts a .html URL followed by an ellipsis' do
+        content = "See https://x.io/a.html… and https://x.io/b.html.…\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq("See https://x.io/a.md… and https://x.io/b.md.…\n")
+      end
+
+      it 'converts a .html URL followed by an em dash' do
+        content = "See https://x.io/a.html—end and https://x.io/b.html— end\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq("See https://x.io/a.md—end and https://x.io/b.md— end\n")
+      end
+
+      it 'converts a .html URL inside CJK corner brackets' do
+        content = "Read 「https://x.io/a.html」 and 「https://x.io/b.html」\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq("Read 「https://x.io/a.md」 and 「https://x.io/b.md」\n")
+      end
+
+      it 'converts a .html URL inside fullwidth parentheses' do
+        content = "（see https://x.io/a.html）and（https://x.io/b.html.）\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq("（see https://x.io/a.md）and（https://x.io/b.md.）\n")
+      end
+
+      it 'leaves a .html URL followed by a non-terminator non-ASCII character unchanged' do
+        content = 'See https://x.io/a.htmlé https://x.io/b.html→end'
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
       it 'leaves .html followed by emphasis characters inside a URL unchanged' do
         content = 'See https://x.io/a.html_b https://x.io/c.html*d https://x.io/e.html~f https://x.io/g.html_.x'
         result = transformer.transform(content, convert_urls: true)
