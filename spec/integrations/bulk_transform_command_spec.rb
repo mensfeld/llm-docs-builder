@@ -543,6 +543,7 @@ RSpec.describe 'bulk-transform command' do
       See https://e.com/c.html\u{202F}next and https://e.com/d.html—end.
       Keep 「https://e.com/e.html」, （https://e.com/f.html） and `«https://e.com/g.html\u{00A0}»`.
       Keep https://e.com/h.html5.
+      詳細は「https://e.com/guide」、または「index.html」を参照。
     MD
 
     config_file = File.join(temp_dir, 'config.yml')
@@ -563,6 +564,7 @@ RSpec.describe 'bulk-transform command' do
       See https://e.com/c.md\u{202F}next and https://e.com/d.md—end.
       Keep 「https://e.com/e.md」, （https://e.com/f.md） and `«https://e.com/g.html\u{00A0}»`.
       Keep https://e.com/h.html5.
+      詳細は「https://e.com/guide」、または「index.html」を参照。
     MD
   end
 

@@ -98,8 +98,11 @@ module LlmDocsBuilder
         /\A(?:#{REFERENCE_DEFINITIONS_PRECEDING_LINE_PATTERN}\n)?\K#{REFERENCE_DEFINITIONS_PATTERN}/
 
       # Absolute HTML URL in text. It ends at `?`, `#`, a line end or, after an optional run of punctuation,
-      # a closer, any whitespace, a straight or typographic quote, a pipe, an ellipsis, an em dash or a CJK closer
-      ABSOLUTE_HTML_URL_PATTERN = %r{https?://[^\s<>?#]+?\.html?(?=[?#]|[.,;:!*_~]*(?:[)>\]"'[:space:]|”’»›“…—」）]|$))}
+      # a closer, any whitespace, a straight or typographic quote, a pipe, an ellipsis, an em dash or a CJK
+      # closer. The body excludes every whitespace and typographic terminator, so a match cannot skip the
+      # URL end and rewrite a later `.html` past one of them
+      ABSOLUTE_HTML_URL_PATTERN =
+        %r{https?://[^<>?#[:space:]”’»›“…—」）]+?\.html?(?=[?#]|[.,;:!*_~]*(?:[)>\]"'[:space:]|”’»›“…—」）]|$))}
 
       # Definitions from the third line on, so that they never overlap the leading ones. Kept apart from the leading
       # pattern: an `\A` alternative here would make the regex try every position of the content.

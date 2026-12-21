@@ -830,6 +830,62 @@ RSpec.describe LlmDocsBuilder::Transformers::LinkTransformer do
         expect(result).to eq(content)
       end
 
+      it 'converts a .html URL followed by an ideographic space' do
+        content = "See https://x.io/a.html\u{3000}end\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq("See https://x.io/a.md\u{3000}end\n")
+      end
+
+      it 'leaves a bare .html file name after a URL closed by CJK corner brackets unchanged' do
+        content = "詳細は「https://x.io/guide」、または「index.html」を参照\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'leaves a bare .html file name after a URL closed by a fullwidth parenthesis unchanged' do
+        content = "（https://x.io/guide）（index.html）\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'leaves a bare .html file name after a URL closed by an ideographic space unchanged' do
+        content = "https://x.io/guide\u{3000}index.html\u{3000}参照\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'leaves a bare .html file name after a URL closed by a non-breaking space unchanged' do
+        content = "«\u{00A0}https://x.io/guide\u{00A0}»\u{00A0}voir\u{00A0}index.html\u{00A0}»\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'leaves a bare .html file name after a URL closed by an em dash unchanged' do
+        content = "https://x.io/guide—index.html—\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'leaves a bare .html file name after a URL closed by an ellipsis unchanged' do
+        content = "See https://x.io/guide…index.html…\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'leaves a bare .html file name after a URL closed by a typographic quote unchanged' do
+        content = "“https://x.io/guide”“index.html”\n"
+        result = transformer.transform(content, convert_urls: true)
+
+        expect(result).to eq(content)
+      end
+
       it 'leaves .html followed by emphasis characters inside a URL unchanged' do
         content = 'See https://x.io/a.html_b https://x.io/c.html*d https://x.io/e.html~f https://x.io/g.html_.x'
         result = transformer.transform(content, convert_urls: true)
