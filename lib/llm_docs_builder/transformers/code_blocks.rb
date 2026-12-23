@@ -90,13 +90,17 @@ module LlmDocsBuilder
       # paragraph before it, as in CommonMark's maybe-special check
       MAYBE_SPECIAL_BYTES = '#`~*+_=<>0123456789-'
 
-      # A line the fast skip of the block pass cannot pass: one that can start a block, is indented as code,
-      # is blank, or holds a code block placeholder; every other line only continues the paragraph before it
-      FAST_STOP_PATTERN = /^(?: {0,3}[>#<*_+=\d-]| {4}\S| *\t|\u0000| *(?=\r?\n))/
+      # The body of a line the fast skip of the block pass cannot pass: one that can start a block, is
+      # indented as code, is blank, or holds a code block placeholder; every other line only continues
+      # the paragraph before it. Both stop patterns compose it, so they can never drift apart
+      FAST_STOP_BODY_PATTERN = /(?: {0,3}[>#<*_+=\d-]| {4}\S| *\t|\u0000| *(?=\r?\n))/
+
+      # {CodeBlocks::FAST_STOP_BODY_PATTERN} anchored at the start of a line
+      FAST_STOP_PATTERN = /^#{FAST_STOP_BODY_PATTERN}/
 
       # {CodeBlocks::FAST_STOP_PATTERN} anchored on a literal newline instead of `^`, so the search can
       # use the string search fast path; the match starts at the newline, one byte before the line start
-      FAST_STOP_LINE_PATTERN = /\n(?: {0,3}[>#<*_+=\d-]| {4}\S| *\t|\u0000| *(?=\r?\n))/
+      FAST_STOP_LINE_PATTERN = /\n#{FAST_STOP_BODY_PATTERN}/
 
       # Byte of a blockquote marker
       QUOTE_BYTE = '>'.ord
@@ -878,7 +882,7 @@ module LlmDocsBuilder
         :HTML_TYPE1_CLOSER_PATTERN, :TYPE7_ATTR_PATTERN, :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN,
         :SETEXT_UNDERLINE_PATTERN, :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE, :SPACE_BYTE, :LINE_FEED_BYTE,
         :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE, :QUESTION_BYTE, :HASH_BYTE, :TAB_BYTE, :CONTINUATION_INDENT,
-        :TAB_STOP, :FAST_STOP_PATTERN, :FAST_STOP_LINE_PATTERN, :HtmlBlocks, :LineMatching,
+        :TAB_STOP, :FAST_STOP_BODY_PATTERN, :FAST_STOP_PATTERN, :FAST_STOP_LINE_PATTERN, :HtmlBlocks, :LineMatching,
         :CommentLimits, :BlockState
 
       private
