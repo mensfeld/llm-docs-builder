@@ -498,13 +498,24 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       end
 
       it 'scans unclosed inline comments before paragraph-ending lines in linear time' do
-        lines = Array.new(20_000) { |i| i.even? ? "- line #{i} <!-- open\n" : "<div <!-- open\n" }.join
+        lines = Array.new(20_000) { |i| i.even? ? "- line #{i} <!-- open\n" : "> line #{i} <!-- open\n" }.join
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
         result = transformer.transform("#{lines}\n<!-- c -->\n", remove_comments: true)
 
         expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
         expect(result).to eq("#{lines}\n\n")
+      end
+
+      it 'scans comments inside an open HTML block in linear time' do
+        lines = Array.new(20_000) { |i| "line #{i} <!-- c -->\n" }.join
+        kept = Array.new(20_000) { |i| "line #{i} \n" }.join
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+        result = transformer.transform("<div>\n#{lines}end\n", remove_comments: true)
+
+        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
+        expect(result).to eq("<div>\n#{kept}end\n")
       end
 
       it 'scans an unclosed inline comment before many non-interrupting items in linear time' do
@@ -635,6 +646,30 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'an HTML block with CRLF line endings' => "x <!-- open\r\n<div>\r\nlater --> end\r\n"
       }.each do |name, content|
         it "does not end an unclosed inline comment after #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      {
+        'address' => 'address', 'article' => 'article', 'aside' => 'aside', 'base' => 'base',
+        'basefont' => 'basefont', 'blockquote tag' => 'blockquote', 'body' => 'body', 'caption' => 'caption',
+        'center' => 'center', 'col' => 'col', 'colgroup' => 'colgroup', 'dd' => 'dd', 'details' => 'details',
+        'dialog' => 'dialog', 'dir' => 'dir', 'dl' => 'dl', 'dt' => 'dt', 'fieldset' => 'fieldset',
+        'figcaption' => 'figcaption', 'figure' => 'figure', 'footer' => 'footer', 'form' => 'form',
+        'frame' => 'frame', 'frameset' => 'frameset', 'h1' => 'h1', 'h3' => 'h3', 'h4' => 'h4', 'h5' => 'h5',
+        'h6' => 'h6', 'head' => 'head', 'header' => 'header', 'hr' => 'hr', 'html' => 'html',
+        'iframe' => 'iframe', 'legend' => 'legend', 'li' => 'li', 'link' => 'link', 'main' => 'main',
+        'menu' => 'menu', 'menuitem' => 'menuitem', 'nav' => 'nav', 'noframes' => 'noframes', 'ol' => 'ol',
+        'optgroup' => 'optgroup', 'option' => 'option', 'p tag' => 'p', 'param' => 'param',
+        'search' => 'search', 'section' => 'section', 'summary' => 'summary', 'table' => 'table',
+        'tbody' => 'tbody', 'td' => 'td', 'tfoot' => 'tfoot', 'th' => 'th', 'thead' => 'thead',
+        'title' => 'title', 'tr' => 'tr', 'track' => 'track', 'ul' => 'ul'
+      }.each do |name, tag|
+        it "does not end an unclosed inline comment after a #{name} HTML block" do
+          content = "x <!-- open\n<#{tag}>\nlater --> end\n"
+
           result = transformer.transform(content, remove_comments: true)
 
           expect(result).to eq(content)
@@ -773,6 +808,71 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         end
       end
 
+      it 'removes a comment inside an HTML block closed on the same line' do
+        result = transformer.transform("<div>\nx <!-- a --> b\n</div>\n", remove_comments: true)
+
+        expect(result).to eq("<div>\nx  b\n</div>\n")
+      end
+
+      it 'removes a comment inside an HTML block closed on an earlier line' do
+        result = transformer.transform("<div>\nx <!-- a\ny\nz --> b\n</div>\n", remove_comments: true)
+
+        expect(result).to eq("<div>\nx  b\n</div>\n")
+      end
+
+      {
+        'a sibling ordered item indented one space' => "1. x <!-- a\n 2. b --> c\n",
+        'a setext underline three spaces inside the item' => "- x <!-- a\n   ===\nb --> c\n",
+        'a nested bullet item' => "- x <!-- a\n    - W1 --> c\n",
+        'a nested bullet item under an ordered item' => "1. x <!-- a\n    - W1 --> c\n",
+        'a nested bullet item in a quoted list item' => "> - x <!-- a\n>   - W1 --> c\n",
+        'a blockquote line inside a list item' => "- x <!-- a\n    > W1 --> c\n",
+        'a heading line inside a list item' => "- x <!-- a\n    # W1 --> c\n",
+        'a thematic break inside a list item' => "- x <!-- a\n    ***\nW1 --> c\n",
+        'an HTML block line inside a list item' => "- x <!-- a\n    <div>\nW1 --> c\n",
+        'a blockquote line one space deeper inside a list item' => "- x <!-- a\n     > W1 --> c\n",
+        'a sibling item after a wrapped line' => "1. x\n   y <!-- a\n2. b W1 --> c\n",
+        'a nested sibling ordered item' => "1. p\n   1. x <!-- a\n   2. W1 --> c\n",
+        'a nested sibling bullet item' => "- p\n    - x <!-- a\n    - W1 --> c\n",
+        'a quoted list item after a lazily quoted paragraph' => "> p\n    - x <!-- a\n> - W1 --> c\n",
+        'an ordinal item indented two spaces after a quoted comment' => "> x <!-- a\n  2. W1 --> c\n",
+        'an ordinal item left of a quoted list item' => "> - x <!-- a\n  2. W1 --> c\n",
+        'a blockquote line left of a quoted comment in a list item' => "- > x <!-- a\n> W1 --> c\n",
+        'a blockquote line inside a nested list item' => "- p\n    - x <!-- a\n    > W1 --> c\n",
+        'a setext underline under a lazily quoted list item' => "> p\n- x <!-- a\n  ===\nW1 --> c\n"
+      }.each do |name, content|
+        it "does not end an unclosed inline comment at #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      {
+        'a nested ordinal item' => ["1. x <!-- a\n    2. W1 --> c\n", "1. x  c\n"],
+        'a nested item indented four spaces past the item' => ["1. x <!-- a\n       - W1 --> c\n", "1. x  c\n"],
+        'a bullet item indented four spaces after a paragraph' =>
+          ["p\n    - x <!-- a\n    - W1 --> c\n", "p\n    - x  c\n"],
+        'an ordinal item after a lazily quoted paragraph' => ["> p\n    - x <!-- a\n> 2. W1 --> c\n",
+                                                              "> p\n    - x  c\n"],
+        'an ordinal item indented five spaces after a quoted comment' => ["> x <!-- a\n     2. W1 --> c\n", "> x  c\n"],
+        'a plain line indented four spaces after a quoted comment' => ["> x <!-- a\n    W1 --> c\n", "> x  c\n"],
+        'a setext underline on the quote line of a quoted list item' =>
+          ["> - x <!-- a\n> ===\nW1 --> c\n", "> - x  c\n"],
+        'a setext underline left of a bullet item after a paragraph' =>
+          ["p\n  - x <!-- a\n===\nW1 --> c\n", "p\n  - x  c\n"],
+        'a setext underline left of an ordinal item starting at ten' =>
+          ["10. x <!-- a\n  ===\nb --> c\n", "10. x  c\n"],
+        'a setext underline left of a wrapped line in a list item' =>
+          ["- x\n  y <!-- a\n===\nW1 --> c\n", "- x\n  y  c\n"]
+      }.each do |name, (content, expected)|
+        it "ends an inline comment at #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(expected)
+        end
+      end
+
       it 'does not end an unclosed comment on a heading line on the next line' do
         content = "# Head <!-- a\nb --> c\n"
 
@@ -852,7 +952,6 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'after a thematic break that closes a list' => "- item\n---\npara\n    <!-- c\n\nd -->\ne\n",
         'after a four-dash thematic break that closes a list' => "- item\n----\npara\n    <!-- c\n\nd -->\ne\n",
         'after a thematic break inside a list item' => "- item\n  ***\npara\n    <!-- c\n\nd -->\ne\n",
-        'after an HTML block that closes a list' => "- item\n<div>\npara\n    <!-- c\n\nd -->\ne\n",
         'after a fence that closes a list' => "- item\n```\ncode\n```\npara\n    <!-- c\n\nd -->\ne\n",
         'after a heading that closes a list in a blockquote' =>
           "> - item\n> # H\n> para\n>     <!-- c\n>\n> d -->\ne\n",
@@ -868,6 +967,14 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
           expect(result).to eq(content)
         end
+      end
+
+      it 'removes a comment inside an HTML block that closes a list at its first end' do
+        content = "- item\n<div>\npara\n    <!-- c\n\nd -->\ne\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- item\n<div>\npara\n    \ne\n")
       end
 
       it 'keeps an indented comment as text below a list closed after an earlier indented comment' do
