@@ -1063,7 +1063,6 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'in a list item' => ["- x\n    <!-- a\n\nb -->\nc\n", "- x\n    \nc\n"],
         'after a setext underline that leaves a list open' =>
           ["- item\n===\n    <!-- c\n\nd -->\ne\n", "- item\n===\n    \ne\n"],
-
         'after a blank line in a list item' => ["- x\n\n    <!-- a\n\nb -->\nc\n", "- x\n\n    \nc\n"],
         'after a line of spaces in a list item' => ["- x\n \n     <!-- a\n\n  b -->\n", "- x\n \n     \n"],
         'with a tab in a list item' => ["- x\n   \t<!-- a\n\nb -->\nc\n", "- x\n   \t\nc\n"],

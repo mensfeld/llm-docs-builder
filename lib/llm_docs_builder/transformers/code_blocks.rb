@@ -459,7 +459,7 @@ module LlmDocsBuilder
         def cached_limit(offset)
           cache = @cache
           return CACHE_MISS unless cache
-          return cache_limit(cache, offset) if offset.between?(cache[0], cache[5])
+          return limit_in_cache(cache, offset) if offset.between?(cache[0], cache[5])
 
           target = (@text.byterindex("\n", offset) || -1) + 1
           return cache[1] if cache[1] && target > cache[0] && target < cache[1]
@@ -472,7 +472,7 @@ module LlmDocsBuilder
         # @param cache [Array] the cached line start, limit, content offset, indent, head flag and line end
         # @param offset [Integer] byte offset of the comment's `<!--`
         # @return [Integer, nil] the limit for that comment
-        def cache_limit(cache, offset)
+        def limit_in_cache(cache, offset)
           return cache[1] if offset == cache[2]
 
           cache[4] ? cache[5] : cache[1]
