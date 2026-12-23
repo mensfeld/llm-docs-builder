@@ -67,14 +67,79 @@ module LlmDocsBuilder
       # End of an HTML comment
       COMMENT_END_PATTERN = /-->/
 
-      # Start of a line that ends the paragraph before it: an ATX heading, an HTML block comment or a code block
+      # Tag names of the CommonMark HTML block type 6 that can interrupt a paragraph, open (`<div>`) or closed
+      # (`</div>`)
+      HTML_BLOCK_TAGS = 'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|' \
+                        'details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|' \
+                        'h[123456]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|' \
+                        'ol|optgroup|option|p|param|search|summary|table|tbody|td|tfoot|th|thead|title|tr|' \
+                        'track|ul'
+
+      # Start of a CommonMark HTML block type 6 line: a sectioning tag followed by whitespace, `>`, `/>` or the
+      # line end
+      HTML_TAG_BLOCK_START_PATTERN = %r{/?(?i:#{HTML_BLOCK_TAGS})(?=[ \t\r\n]|/?>)}
+
+      # Start of an HTML block that can interrupt a paragraph: CommonMark HTML block types 1-6, an HTML comment
+      # included; type 7 cannot interrupt one
+      HTML_BLOCK_START_PATTERN =
+        /<(?:(?i:script|pre|textarea|style)(?=[ \t\r\n]|>)|!--|\?|![A-Za-z]|!\[CDATA\[|#{HTML_TAG_BLOCK_START_PATTERN})/
+
+      # Thematic break line: three or more of one of `*`, `_` or `-`, spaces or tabs between them, to the line end
+      THEMATIC_BREAK_PATTERN =
+        /(?:\*[ \t]*\*[ \t]*\*[ \t]*\**|_[ \t]*_[ \t]*_[ \t]*_*|-[ \t]*-[ \t]*-[ \t]*-*)(?=\r?\n)/
+
+      # Setext heading underline: a run of `=` or of `-` to the line end
+      SETEXT_UNDERLINE_PATTERN = /[=-]+[ \t]*(?=\r?\n)/
+
+      # Start of a line that interrupts a paragraph: an ATX heading, a thematic break or an HTML block; the
+      # indentation and blockquote markers that may precede it come from {CodeBlocks#PARAGRAPH_END_LINE_PATTERN}
+      BLOCK_INTERRUPT_PATTERN = /#{ATX_HEADING_MARKER_PATTERN}|#{THEMATIC_BREAK_PATTERN}|#{HTML_BLOCK_START_PATTERN}/
+
+      # Start of a line that ends the paragraph before it: an ATX heading, a thematic break, an HTML block that can
+      # interrupt a paragraph (an HTML comment included) or a code block
       PARAGRAPH_END_LINE_PATTERN =
-        /#{BLOCKQUOTE_MARKERS_PATTERN} {0,3}(?:#{ATX_HEADING_MARKER_PATTERN}|<!--)|#{CODE_BLOCK_PLACEHOLDER_PATTERN}/
+        /#{BLOCKQUOTE_MARKERS_PATTERN} {0,3}(?:#{BLOCK_INTERRUPT_PATTERN})|#{CODE_BLOCK_PLACEHOLDER_PATTERN}/
+
+      # Start of a line that starts a list item able to interrupt a paragraph: a bullet, or an ordinal that starts
+      # with 1, then whitespace and text; an empty item or an ordinal not starting with 1 cannot interrupt one
+      LIST_ITEM_INTERRUPT_LINE_PATTERN = /#{BLOCKQUOTE_MARKERS_PATTERN} {0,3}(?:[-+*]|0{0,8}1[.)])[ \t]+[^ \t\r\n]/
+
+      # Start of a line whose text sits in a blockquote, with list markers allowed before the `>` markers
+      QUOTED_LINE_PATTERN = /(?:[ \t]*(?:>|#{LIST_MARKER_PATTERN}[ \t]))*[ \t]*>/
+
+      # Line start that ends an inline HTML comment's paragraph: a blank line (one holding only `>` markers in a
+      # blockquote), a paragraph-ending line or a list item that interrupts the paragraph
+      COMMENT_END_LINE_PATTERN =
+        /[ \t>]*\r?\n|(?=#{PARAGRAPH_END_LINE_PATTERN})|(?=#{LIST_ITEM_INTERRUPT_LINE_PATTERN})/
+
+      # Line start that ends the paragraph of an inline comment: a blockquote start or a setext underline, each
+      # indented at most three spaces
+      INLINE_COMMENT_END_LINE_PATTERN = /(?= {0,3}>| {0,3}(?=#{SETEXT_UNDERLINE_PATTERN}))/
 
       # End of an inline HTML comment, or the blank line (one holding only `>` markers in a blockquote) or the line
       # start of a paragraph-ending line that ends its paragraph first. The first-byte lookahead keeps the scan from
       # trying both alternatives at every line break.
-      INLINE_COMMENT_END_PATTERN = /-->|\n(?=[ \t>#<\u0000\r\n])(?:[ \t>]*\r?\n|(?=#{PARAGRAPH_END_LINE_PATTERN}))/
+      INLINE_COMMENT_END_PATTERN =
+        /-->|\n(?=[ \t>#<=_*+\-\d\u0000\r\n])(?:#{COMMENT_END_LINE_PATTERN}|#{INLINE_COMMENT_END_LINE_PATTERN})/
+
+      # Line start that ends the paragraph of an inline comment on a list item line: a blockquote, a sibling item
+      # at indent 0 or 1, always left of the item's text, or a setext underline at indent 2 or 3, inside the item
+      LIST_ITEM_COMMENT_END_LINE_PATTERN =
+        /(?= {0,3}>| {0,1}#{LIST_MARKER_PATTERN}(?=[ \t\r\n])| {2,3}(?=#{SETEXT_UNDERLINE_PATTERN}))/
+
+      # End of an inline HTML comment on a list item line: a sibling item ends the paragraph even when its ordinal
+      # cannot interrupt one, as the line starts a sibling of the item holding the comment
+      INLINE_COMMENT_LIST_ITEM_END_PATTERN =
+        /-->|\n(?=[ \t>#<=_*+\-\d\u0000\r\n])(?:#{COMMENT_END_LINE_PATTERN}|#{LIST_ITEM_COMMENT_END_LINE_PATTERN})/
+
+      # Line start of a setext underline on a quoted line; a bare `===` line is a lazy continuation of the quoted
+      # paragraph above it, so only a quoted one ends that paragraph
+      QUOTED_COMMENT_END_LINE_PATTERN = /(?=#{QUOTED_LINE_PATTERN} {0,3}(?=#{SETEXT_UNDERLINE_PATTERN}))/
+
+      # End of an inline HTML comment on a quoted line: a same-depth `>` line continues its paragraph, so a
+      # blockquote start ends it only through the shared line ends and a setext underline only on a quoted line
+      INLINE_COMMENT_QUOTED_END_PATTERN =
+        /-->|\n(?=[ \t>#<=_*+\-\d\u0000\r\n])(?:#{COMMENT_END_LINE_PATTERN}|#{QUOTED_COMMENT_END_LINE_PATTERN})/
 
       # End of an HTML comment on an ATX heading line, or the end of that line
       HEADING_COMMENT_END_PATTERN = /-->|\n/
@@ -148,7 +213,12 @@ module LlmDocsBuilder
         :COMMENT_END_PATTERN, :PARAGRAPH_END_LINE_PATTERN, :INLINE_COMMENT_END_PATTERN, :HEADING_COMMENT_END_PATTERN,
         :BLOCK_COMMENT_LINE_PATTERN, :BLANK_LINE_PATTERN, :INDENT_PATTERN,
         :LIST_ITEM_OPENING_PATTERN, :LIST_ITEM_LINE_PATTERN, :FIRST_LIST_ITEM_LINE_PATTERN,
-        :NEXT_LIST_ITEM_LINE_PATTERN, :TAB_BYTE, :CONTINUATION_INDENT, :TAB_STOP, :ListState
+        :NEXT_LIST_ITEM_LINE_PATTERN, :TAB_BYTE, :CONTINUATION_INDENT, :TAB_STOP, :ListState, :HTML_BLOCK_TAGS,
+        :HTML_TAG_BLOCK_START_PATTERN, :HTML_BLOCK_START_PATTERN, :THEMATIC_BREAK_PATTERN,
+        :SETEXT_UNDERLINE_PATTERN, :BLOCK_INTERRUPT_PATTERN, :LIST_ITEM_INTERRUPT_LINE_PATTERN,
+        :QUOTED_LINE_PATTERN, :COMMENT_END_LINE_PATTERN, :INLINE_COMMENT_END_LINE_PATTERN,
+        :LIST_ITEM_COMMENT_END_LINE_PATTERN, :INLINE_COMMENT_LIST_ITEM_END_PATTERN,
+        :QUOTED_COMMENT_END_LINE_PATTERN, :INLINE_COMMENT_QUOTED_END_PATTERN
 
       private
 
@@ -186,10 +256,13 @@ module LlmDocsBuilder
       #
       # Scans once. A comment that starts an HTML block (its line holds only indentation and blockquote or list
       # markers before it) ends at the first `-->`. An inline comment ends there only when its paragraph does not end
-      # first, at a blank line, an ATX heading, a line starting an HTML comment or a code block, or at the end of its
-      # line on a heading: otherwise its `<!--` is text, like every other inline `<!--` up to that end. Only the first
-      # `<!--` on a line can start a block, as the text before any later one holds a `<`. A comment with no end ends
-      # the search for comments, as no later `<!--` can be closed either.
+      # first, at a blank line, an ATX heading, a thematic break, a setext underline, a list item, a blockquote, a
+      # line starting an HTML block or a code block, or at the end of its line on a heading: otherwise its `<!--` is
+      # text, like every other inline `<!--` up to that end. A comment whose own line is quoted or starts a list
+      # item ends at what ends the paragraph in that container: a same-depth `>` line continues a quoted paragraph
+      # and a sibling item ends the item's. Only the first `<!--` on a line can start a block, as the
+      # text before any later one holds a `<`. A comment with no end ends the search for comments, as no later `<!--`
+      # can be closed either.
       #
       # @param text [String] markdown content
       # @param code_blocks [Array<String>] original code blocks by placeholder index, see {ListState#code_blocks}
@@ -244,12 +317,22 @@ module LlmDocsBuilder
       #
       # @param scanner [StringScanner] scanner placed right after the comment's `<!--`
       # @param kind [Symbol] `:block` when the comment starts an HTML block, so that blank lines do not end it,
-      #   `:heading` when it is on an ATX heading line, so that its line end ends it, `:inline` otherwise
+      #   `:heading` when it is on an ATX heading line, so that its line end ends it, `:list_item` when its line
+      #   starts a list item, so that a sibling item ends it, `:quoted` when its line sits in a blockquote, so that
+      #   a same-depth `>` line continues it, `:inline` otherwise
       # @return [Boolean, nil] true when the scanner is past the comment's `-->`, false when it is past the blank
       #   line or at the line that ends the paragraph first, nil when the comment has no end
       def skip_comment(scanner, kind)
         return scanner.skip_until(COMMENT_END_PATTERN) && true if kind == :block
-        return unless scanner.skip_until(kind == :heading ? HEADING_COMMENT_END_PATTERN : INLINE_COMMENT_END_PATTERN)
+
+        pattern =
+          case kind
+          when :heading then HEADING_COMMENT_END_PATTERN
+          when :list_item then INLINE_COMMENT_LIST_ITEM_END_PATTERN
+          when :quoted then INLINE_COMMENT_QUOTED_END_PATTERN
+          else INLINE_COMMENT_END_PATTERN
+          end
+        return unless scanner.skip_until(pattern)
 
         scanner.string.getbyte(scanner.pos - 1) == COMMENT_END_BYTE
       end
@@ -260,12 +343,16 @@ module LlmDocsBuilder
       # @param start [Integer] byte offset of the comment's `<!--`
       # @param list_state [ListState] list item pass state, see {#container_column}
       # @return [Symbol] `:block` when the comment starts an HTML block, `:heading` when its line is an ATX heading,
-      #   `:inline` otherwise
+      #   `:quoted` when its line sits in a blockquote, `:list_item` when it starts a list item, `:inline` otherwise
       def comment_kind(lines, start, list_state)
-        lines.pos = (lines.string.byterindex("\n", start) || -1) + 1
+        line_start = (lines.string.byterindex("\n", start) || -1) + 1
+        lines.pos = line_start
         return :heading if lines.match?(ATX_HEADING_LINE_PATTERN)
+        return :block if block_comment?(lines, start, list_state)
 
-        block_comment?(lines, start, list_state) ? :block : :inline
+        return :quoted if lines.match?(QUOTED_LINE_PATTERN)
+
+        lines.match?(LIST_ITEM_LINE_PATTERN) ? :list_item : :inline
       end
 
       # Check whether an HTML comment starts an HTML block rather than sitting inside a paragraph

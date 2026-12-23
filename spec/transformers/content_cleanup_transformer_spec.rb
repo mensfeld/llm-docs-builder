@@ -497,6 +497,30 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("#{lines}\n\n")
       end
 
+      it 'scans unclosed inline comments before paragraph-ending lines in linear time' do
+        lines = Array.new(20_000) { |i| i.even? ? "- line #{i} <!-- open\n" : "<div <!-- open\n" }.join
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+        result = transformer.transform("#{lines}\n<!-- c -->\n", remove_comments: true)
+
+        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
+        expect(result).to eq("#{lines}\n\n")
+      end
+
+      it 'scans an unclosed inline comment before many non-interrupting items in linear time' do
+        block = "x <!-- open\n#{"10. x\n" * 100}"
+        times = [20, 80].map do |count|
+          content = block * count
+          Array.new(3) do
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            transformer.transform(content, remove_comments: true)
+            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+          end.min
+        end
+
+        expect(times[1] / times[0]).to be < 8
+      end
+
       it 'scans comments indented past list items in linear time' do
         block = " - item\n      <!-- c -->\n\n  p\n      <!-- d -->\n\n"
         times = [2000, 8000].map do |count|
@@ -566,7 +590,49 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'an ATX heading with CRLF line endings' => "x <!-- open\r\n# Head\r\nlater --> end\r\n",
         'a backtick fence' => "x <!-- open\n```\ncode\n```\nlater --> end\n",
         'a tilde fence' => "x <!-- open\n~~~\ncode\n~~~\nlater --> end\n",
-        'a fence in a blockquote' => "> x <!-- open\n> ```\n> code\n> ```\n> later --> end\n"
+        'a fence in a blockquote' => "> x <!-- open\n> ```\n> code\n> ```\n> later --> end\n",
+        'a dash list item' => "x <!-- open\n- b\nlater --> end\n",
+        'a plus list item' => "x <!-- open\n+ b\nlater --> end\n",
+        'a star list item' => "x <!-- open\n* b\nlater --> end\n",
+        'an ordered list item' => "x <!-- open\n1. b\nlater --> end\n",
+        'an ordered list item with a parenthesis' => "x <!-- open\n1) b\nlater --> end\n",
+        'an ordered list item with a leading zero' => "x <!-- open\n01. b\nlater --> end\n",
+        'a list item indented three spaces' => "x <!-- open\n   - b\nlater --> end\n",
+        'a list item followed by a tab' => "x <!-- open\n-\tb\nlater --> end\n",
+        'a list item with CRLF line endings' => "x <!-- open\r\n- b\r\nlater --> end\r\n",
+        'a blockquote line' => "x <!-- open\n> b\nlater --> end\n",
+        'a blockquote line without a space' => "x <!-- open\n>b\nlater --> end\n",
+        'a blockquote line indented three spaces' => "x <!-- open\n   > b\nlater --> end\n",
+        'a blockquote line with CRLF line endings' => "x <!-- open\r\n> b\r\nlater --> end\r\n",
+        'a thematic break of three stars' => "x <!-- open\n***\nlater --> end\n",
+        'a thematic break of spaced stars' => "x <!-- open\n* * *\nlater --> end\n",
+        'a thematic break of underscores' => "x <!-- open\n___\nlater --> end\n",
+        'a thematic break of dashes' => "x <!-- open\n---\nlater --> end\n",
+        'a thematic break of spaced dashes' => "x <!-- open\n- - -\nlater --> end\n",
+        'a thematic break of four stars' => "x <!-- open\n****\nlater --> end\n",
+        'a thematic break of paired stars' => "x <!-- open\n** **\nlater --> end\n",
+        'a thematic break of four underscores' => "x <!-- open\n____\nlater --> end\n",
+        'a thematic break of spaced underscores' => "x <!-- open\n_ _ _\nlater --> end\n",
+        'a thematic break with CRLF line endings' => "x <!-- open\r\n***\r\nlater --> end\r\n",
+        'a setext underline of equals' => "x <!-- open\n===\nlater --> end\n",
+        'a setext underline of one equal' => "x <!-- open\n=\nlater --> end\n",
+        'a setext underline of one dash' => "x <!-- open\n-\nlater --> end\n",
+        'a setext underline of two dashes' => "x <!-- open\n--\nlater --> end\n",
+        'a setext underline with a trailing space' => "x <!-- open\n=== \nlater --> end\n",
+        'a setext underline with CRLF line endings' => "x <!-- open\r\n===\r\nlater --> end\r\n",
+        'a pre HTML block' => "x <!-- open\n<pre>\nlater --> end\n",
+        'a script HTML block' => "x <!-- open\n<script>\nlater --> end\n",
+        'a style HTML block' => "x <!-- open\n<style>\nlater --> end\n",
+        'a textarea HTML block' => "x <!-- open\n<textarea>\nlater --> end\n",
+        'a processing instruction' => "x <!-- open\n<?php\nlater --> end\n",
+        'a document type declaration' => "x <!-- open\n<!DOCTYPE html>\nlater --> end\n",
+        'a CDATA section' => "x <!-- open\n<![CDATA[\nlater --> end\n",
+        'a div HTML block' => "x <!-- open\n<div>\nlater --> end\n",
+        'a closing div HTML block' => "x <!-- open\n</div>\nlater --> end\n",
+        'a self-closing div HTML block' => "x <!-- open\n<div/>\nlater --> end\n",
+        'an uppercase div HTML block with an attribute' => "x <!-- open\n<DIV class=\"a\">\nlater --> end\n",
+        'an h2 HTML block' => "x <!-- open\n<h2>\nlater --> end\n",
+        'an HTML block with CRLF line endings' => "x <!-- open\r\n<div>\r\nlater --> end\r\n"
       }.each do |name, content|
         it "does not end an unclosed inline comment after #{name}" do
           result = transformer.transform(content, remove_comments: true)
@@ -612,6 +678,99 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         result = transformer.transform("x <!-- a\n#b --> c\n", remove_comments: true)
 
         expect(result).to eq("x  c\n")
+      end
+
+      {
+        'an ordered list item not starting at 1' => "x <!-- a\n2. b\nb --> c\n",
+        'an ordered list item starting at 0' => "x <!-- a\n0. b\nb --> c\n",
+        'an ordered list item with ten digits' => "x <!-- a\n0000000001. b\nb --> c\n",
+        'an empty ordered list item' => "x <!-- a\n1.\nb --> c\n",
+        'an empty ordered list item with a trailing space' => "x <!-- a\n1. \nb --> c\n",
+        'a lone star' => "x <!-- a\n*\nb --> c\n",
+        'a lone plus' => "x <!-- a\n+\nb --> c\n",
+        'a dash without a space' => "x <!-- a\n-b\nb --> c\n",
+        'an ordinal without a space' => "x <!-- a\n1.b\nb --> c\n",
+        'a dash followed by text' => "x <!-- a\n--- b\nb --> c\n",
+        'equals split by a space' => "x <!-- a\n== =\nb --> c\n",
+        'two stars' => "x <!-- a\n**\nb --> c\n",
+        'a span HTML block' => "x <!-- a\n<span>\nb --> c\n",
+        'a self-closing pre HTML block' => "x <!-- a\n<pre/>\nb --> c\n",
+        'a meta HTML block' => "x <!-- a\n<meta>\nb --> c\n",
+        'a divx HTML block' => "x <!-- a\n<divx>\nb --> c\n",
+        'a closing pre HTML block' => "x <!-- a\n</pre>\nb --> c\n",
+        'a list item indented four spaces' => "x <!-- a\n    - b\nb --> c\n",
+        'a blockquote line indented four spaces' => "x <!-- a\n    > b\nb --> c\n",
+        'a thematic break indented four spaces' => "x <!-- a\n    ***\nb --> c\n",
+        'a setext underline indented four spaces' => "x <!-- a\n    ===\nb --> c\n",
+        'an HTML block indented four spaces' => "x <!-- a\n    <div>\nb --> c\n"
+      }.each do |name, content|
+        it "ends an inline comment at #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq("x  c\n")
+        end
+      end
+
+      {
+        'a sibling ordered item' => "1. x <!-- a\n2. b --> c\n",
+        'a lone dash setext underline' => "- x <!-- a\n-\nb --> c\n",
+        'a setext underline inside the item' => "- x <!-- a\n  ===\nb --> c\n",
+        'a blockquote line' => "1. x <!-- a\n> b --> c\n"
+      }.each do |name, content|
+        it "does not end an unclosed inline comment in a list item after #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      it 'ends an inline comment in a list item at a sibling item indented to its text' do
+        result = transformer.transform("1. x <!-- a\n   2. b --> c\n", remove_comments: true)
+
+        expect(result).to eq("1. x  c\n")
+      end
+
+      it 'ends an inline comment in a list item at a setext underline left of the item' do
+        result = transformer.transform("- x <!-- a\n===\nb --> c\n", remove_comments: true)
+
+        expect(result).to eq("- x  c\n")
+      end
+
+      it 'ends an inline comment in a list item at a setext underline indented one space' do
+        result = transformer.transform("- x <!-- a\n ===\nb --> c\n", remove_comments: true)
+
+        expect(result).to eq("- x  c\n")
+      end
+
+      it 'ends an inline comment in a bullet item at an ordered sibling item indented two spaces' do
+        result = transformer.transform("- x <!-- a\n  2. b --> c\n", remove_comments: true)
+
+        expect(result).to eq("- x  c\n")
+      end
+
+      {
+        'a same-depth quote line' => ["> x <!-- a\n> b --> c\n", "> x  c\n"],
+        'a same-depth quote line in a list item' => ["- > x <!-- a\n  > b --> c\n", "- > x  c\n"],
+        'a setext underline without a quote marker' => ["> x <!-- a\n===\nb --> c\n", "> x  c\n"]
+      }.each do |name, (content, expected)|
+        it "ends an inline comment in a blockquote at #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(expected)
+        end
+      end
+
+      {
+        'a list item inside the quote' => "> x <!-- a\n> - b --> c\n",
+        'a setext underline inside the quote' => "> x <!-- a\n> ===\n> b --> c\n",
+        'a setext underline in a nested quote' => "> x <!-- a\n> > ===\n> b --> c\n",
+        'a list item outside the quote' => "> x <!-- a\n- b --> c\n"
+      }.each do |name, content|
+        it "does not end an unclosed inline comment in a blockquote after #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
       end
 
       it 'does not end an unclosed comment on a heading line on the next line' do
@@ -690,6 +849,10 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'after a blank line that closes a later list' => "- a\n\nq\n\n-    x\n\n    <!-- c\n\nd -->\ne\n",
         'before a list' => "x\n    <!-- a\n\nb -->\n- y\n",
         'after a heading that closes a list' => "- item\n# H\npara\n    <!-- c\n\nd -->\ne\n",
+        'after a thematic break that closes a list' => "- item\n---\npara\n    <!-- c\n\nd -->\ne\n",
+        'after a four-dash thematic break that closes a list' => "- item\n----\npara\n    <!-- c\n\nd -->\ne\n",
+        'after a thematic break inside a list item' => "- item\n  ***\npara\n    <!-- c\n\nd -->\ne\n",
+        'after an HTML block that closes a list' => "- item\n<div>\npara\n    <!-- c\n\nd -->\ne\n",
         'after a fence that closes a list' => "- item\n```\ncode\n```\npara\n    <!-- c\n\nd -->\ne\n",
         'after a heading that closes a list in a blockquote' =>
           "> - item\n> # H\n> para\n>     <!-- c\n>\n> d -->\ne\n",
@@ -749,6 +912,9 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
       {
         'in a list item' => ["- x\n    <!-- a\n\nb -->\nc\n", "- x\n    \nc\n"],
+        'after a setext underline that leaves a list open' =>
+          ["- item\n===\n    <!-- c\n\nd -->\ne\n", "- item\n===\n    \ne\n"],
+
         'after a blank line in a list item' => ["- x\n\n    <!-- a\n\nb -->\nc\n", "- x\n\n    \nc\n"],
         'after a line of spaces in a list item' => ["- x\n \n     <!-- a\n\n  b -->\n", "- x\n \n     \n"],
         'with a tab in a list item' => ["- x\n   \t<!-- a\n\nb -->\nc\n", "- x\n   \t\nc\n"],
