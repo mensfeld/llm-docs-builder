@@ -73,8 +73,8 @@ module LlmDocsBuilder
       HTML_TYPE1_CLOSER_PATTERN = %r{</(?:script|pre|textarea|style)>}i
 
       # An attribute of a complete HTML tag: a name with an optional value; a quoted value stays on its line
-      TYPE7_ATTR_PATTERN = %r{[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*\
-(?:"[^"\n]*"|'[^'\n]*'|[^\s"'=<>`]+))?}
+      TYPE7_ATTR_PATTERN = /[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*\
+(?:"[^"\n]*"|'[^'\n]*'|[^\s"'=<>`]+))?/
 
       # A complete HTML tag alone on its line: a CommonMark HTML block type 7 start, which cannot interrupt a
       # paragraph and so opens a block only after a blank line; a closing tag takes no attributes
@@ -126,6 +126,314 @@ module LlmDocsBuilder
       # Tab stop width: a tab advances to the next multiple of it
       TAB_STOP = 4
 
+      # What the block pass makes of a `<`: which HTML block it opens and which line closes that block
+      module HtmlBlocks
+        private
+
+        # Classify the HTML block the `<` at the current position opens
+        #
+        # @return [Array, nil] the CommonMark HTML block type and what closes a line of it, nil when the `<`
+        #   opens no block
+        def html_type
+          case byte_at(@off + 1)
+          when QUESTION_BYTE then [3, '?>']
+          when BANG_BYTE
+            head = @text.byteslice(@off, 9).to_s
+            if head.start_with?('<!--') then [2, '-->']
+            elsif head.start_with?('<![CDATA[') then [5, ']]>']
+            elsif letter?(byte_at(@off + 2)) then [4, '>']
+            end
+          else
+            @scanner.pos = @off
+            if @scanner.check(/<#{HTML_TYPE1_PATTERN}/)
+              [1, HTML_TYPE1_CLOSER_PATTERN]
+            elsif (@scanner.pos = @off + 1) && @scanner.check(HTML_TAG_BLOCK_START_PATTERN)
+              [6, nil]
+            elsif !@paragraph && (@scanner.pos = @off) && @scanner.check(TYPE7_LINE_PATTERN)
+              [7, nil]
+            end
+          end
+        end
+
+        # Check whether a byte is an ASCII letter
+        #
+        # @param byte [Integer, nil] the byte to test
+        # @return [Boolean] true for `A` to `Z` and `a` to `z`
+        def letter?(byte)
+          (65..90).cover?(byte) || (97..122).cover?(byte)
+        end
+
+        # Check whether the line holds the closer of the open HTML block
+        #
+        # @return [Boolean] true when it does
+        def html_line_closes?
+          line = @text.byteslice(@off, @content_end - @off)
+          closer = @html[1]
+          closer.is_a?(Regexp) ? line.match?(closer) : line.include?(closer)
+        end
+
+        # Open an HTML block at the current position
+        #
+        # @return [Symbol] `:leaf` when the line opens one, `:none` otherwise
+        def try_html
+          type = html_type
+          return :none unless type
+
+          drop_missed
+          close_paragraph
+          @html = type
+          open_leaf(@pos)
+          if type[0] <= 5 && html_line_closes?
+            close_leaf(@pos)
+            @html = nil
+          end
+          @leaf_started = true
+          :leaf
+        end
+
+        # Whether the open HTML block, if any, holds the line
+        #
+        # @return [Boolean] true when the line is HTML content and needs no further starts
+        def continue_html
+          return false unless @html
+
+          unless @missed
+            if @blank && @html[0] >= 6
+              close_leaf(@line_start)
+              @html = nil
+              return false
+            end
+            join_leaf(@pos)
+            if @html[0] <= 5 && html_line_closes?
+              close_leaf(@pos)
+              @html = nil
+            end
+            return true
+          end
+          close_leaf(@line_start)
+          @html = nil
+          false
+        end
+      end
+
+      # The line cursor of the block pass: splits lines and matches the open containers against each line
+      # start
+      #
+      # Holds the byte offsets of the line being read, the column it has reached and the containers it
+      # matched; {CodeBlocks::BlockState} decides what the matched line opens.
+      module LineMatching
+        private
+
+        # Forget the line-local state before reading a line
+        #
+        # @return [void]
+        def reset_line
+          @off = 0
+          @col = 0
+          @consumed = 0
+          @indent = 0
+          @blank = false
+          @missed = false
+          @started = false
+          @leaf_started = false
+          @scan = @text
+          @scan_end = 0
+        end
+
+        # Match the open containers against the start of the line
+        #
+        # @return [void]
+        def match_containers
+          @off = @scan.equal?(@text) ? @line_start : 0
+          @col = 0
+          @consumed = 0
+          @matched = 0
+          @containers.each_with_index do |width, index|
+            find_nonspace
+            indent = @col - @consumed
+            if width.zero?
+              break if indent >= CONTINUATION_INDENT || byte_at(@off) != QUOTE_BYTE
+
+              consume_quote
+            elsif @blank
+              break unless @filled[index]
+            elsif indent < width
+              break
+            else
+              @consumed += width
+              @filled[index] = true
+            end
+            @matched += 1
+          end
+          @missed = @matched < @containers.size
+          find_nonspace
+          @indent = @col - @consumed
+        end
+
+        # Consume a blockquote marker and the one space or tab after it
+        #
+        # @return [void]
+        def consume_quote
+          @consumed = @col + 1
+          @off += 1
+          @col = @consumed
+          byte = byte_at(@off)
+          return unless [SPACE_BYTE, TAB_BYTE].include?(byte)
+
+          @consumed += byte == TAB_BYTE ? TAB_STOP - (@consumed % TAB_STOP) : 1
+          @off += 1
+          @col = @consumed
+        end
+
+        # Move to the next non-blank byte of the line, or to its end when the line is blank
+        #
+        # @return [void]
+        def find_nonspace
+          scan = @scan
+          while @off < @scan_end
+            byte = scan.getbyte(@off)
+            break unless [SPACE_BYTE, TAB_BYTE].include?(byte)
+
+            @col += byte == TAB_BYTE ? TAB_STOP - (@col % TAB_STOP) : 1
+            @off += 1
+          end
+          @blank = @off >= @scan_end
+        end
+
+        # Byte of the line being matched at a byte offset
+        #
+        # @param offset [Integer] byte offset in the line
+        # @return [Integer, nil] the byte, nil past the line's end
+        def byte_at(offset)
+          @scan.getbyte(offset)
+        end
+
+        # Check whether the line before its break ends with a byte
+        #
+        # @param byte [Integer] the byte the line may end with
+        # @return [Boolean] true when the line is not empty and ends with it
+        def last_byte_is?(byte)
+          @content_end > @line_start && @text.getbyte(@content_end - 1) == byte
+        end
+
+        # Open the list item whose marker was just matched and move past it
+        #
+        # @param marker [String] the matched list marker
+        # @return [void]
+        def open_item(marker)
+          @off += marker.bytesize
+          @col += marker.bytesize
+          spaces = 0
+          while spaces < 5
+            byte = byte_at(@off)
+            break unless [SPACE_BYTE, TAB_BYTE].include?(byte)
+
+            spaces += byte == TAB_BYTE ? TAB_STOP - (@col % TAB_STOP) : 1
+            @col += byte == TAB_BYTE ? TAB_STOP - (@col % TAB_STOP) : 1
+            @off += 1
+          end
+          blank_item = @off >= @scan_end
+          padding = blank_item || spaces >= 5 || spaces < 1 ? marker.bytesize + 1 : marker.bytesize + spaces
+          @consumed = @consumed + @indent + padding
+          @containers[@matched] = @indent + padding
+          @filled[@matched] = !blank_item
+          @matched += 1
+          find_nonspace
+          @indent = @col - @consumed
+        end
+
+        # Check whether a list marker is followed by whitespace or the line end
+        #
+        # @param marker [String] the matched list marker
+        # @return [Boolean] true when it is
+        def marker_opened?(marker)
+          byte = byte_at(@off + marker.bytesize)
+          byte.nil? || byte == LINE_FEED_BYTE || byte == CARRIAGE_BYTE || byte == SPACE_BYTE || byte == TAB_BYTE
+        end
+      end
+
+      # The answer of the block pass to a comment: where its `-->` must precede, line by line, with a cache
+      #
+      # A line is read once, in phase one up to the line of the comment and in phase two until the leaf
+      # block holding the comment closes; the answer is cached for the other comments of the same line.
+      module CommentLimits
+        # The mark of a comment the cache of {CodeBlocks::CommentLimits} does not hold
+        CACHE_MISS = Object.new.freeze
+
+        # The byte offset the `-->` of the comment at a byte offset must precede
+        #
+        # @param offset [Integer] byte offset of the comment's `<!--`
+        # @return [Integer, nil] offset of the end of the block holding the comment, nil when the
+        #   comment starts its own line and runs to its `-->` wherever that is
+        def comment_limit(offset)
+          cached = cached_limit(offset)
+          return cached unless cached.equal?(CACHE_MISS)
+
+          target = (@text.byterindex("\n", offset) || -1) + 1
+          read_line while @pos <= target
+          content_off = @content_off
+          indent = @line_indent
+          head = @head_comment
+          line_end = @content_end
+          limit = if offset == content_off && indent < CONTINUATION_INDENT && !@blank
+                    nil
+                  else
+                    leaf_limit(line_end, content_off, head, offset)
+                  end
+          @cache = [target, limit, content_off, indent, head, line_end]
+          limit
+        end
+
+        private
+
+        # The limit the cache already holds for a comment, {CodeBlocks::CommentLimits::CACHE_MISS} when it holds none
+        #
+        # @param offset [Integer] byte offset of the comment's `<!--`
+        # @return [Integer, nil, Object] the cached limit, or the miss mark
+        def cached_limit(offset)
+          cache = @cache
+          return CACHE_MISS unless cache
+          return cache_limit(cache, offset) if offset.between?(cache[0], cache[5])
+
+          target = (@text.byterindex("\n", offset) || -1) + 1
+          return cache[1] if cache[1] && target > cache[0] && target < cache[1]
+
+          CACHE_MISS
+        end
+
+        # The cached limit of a comment line, see {#comment_limit}
+        #
+        # @param cache [Array] the cached line start, limit, content offset, indent, head flag and line end
+        # @param offset [Integer] byte offset of the comment's `<!--`
+        # @return [Integer, nil] the limit for that comment
+        def cache_limit(cache, offset)
+          return cache[1] if offset == cache[2]
+
+          cache[4] ? cache[5] : cache[1]
+        end
+
+        # The end of the leaf block holding the comment, reading forward until that leaf closes
+        #
+        # @param line_end [Integer] byte offset of the end of the comment's line
+        # @param content_off [Integer] byte offset of the first content byte of the comment's line
+        # @param head [Boolean] whether the comment starts the content of its line
+        # @param offset [Integer] byte offset of the comment's `<!--`
+        # @return [Integer] the limit
+        def leaf_limit(line_end, content_off, head, offset)
+          leaf = @leaf_id
+          limit = @leaf_end
+          while leaf && @pos < @text.bytesize
+            read_line
+            break if @leaf_id != leaf
+
+            limit = @leaf_end
+          end
+          limit = @text.bytesize if leaf && @leaf_id == leaf
+          limit = @leaf_closed_at if leaf && @leaf_id != leaf
+          head && offset > content_off ? line_end : limit
+        end
+      end
+
       # Where the block pass of a comment scan stands: the containers, the open HTML block and the open
       # paragraph at the line the pass has reached
       #
@@ -133,6 +441,10 @@ module LlmDocsBuilder
       # `-->` of a comment must precede: the end of the leaf block holding the comment. A comment that starts
       # its own line is an HTML block comment and has no such end.
       class BlockState
+        include HtmlBlocks
+        include LineMatching
+        include CommentLimits
+
         # Start before the first line, with no container, HTML block or paragraph open
         #
         # @param text [String] markdown content with code blocks replaced by placeholders
@@ -162,76 +474,7 @@ module LlmDocsBuilder
           reset_line
         end
 
-        # The byte offset the `-->` of the comment at a byte offset must precede
-        #
-        # @param offset [Integer] byte offset of the comment's `<!--`
-        # @return [Integer, nil] offset of the end of the block holding the comment, nil when the comment
-        #   starts its own line and runs to its `-->` wherever that is
-        def comment_limit(offset)
-          text = @text
-          cache = @cache
-          if cache && offset >= cache[0] && offset <= cache[5]
-            return cache_limit(cache, offset)
-          end
-
-          target = (text.byterindex("\n", offset) || -1) + 1
-          if cache && cache[1] && target > cache[0] && target < cache[1]
-            return cache[1]
-          end
-
-          read_line while @pos <= target
-          content_off = @content_off
-          indent = @line_indent
-          head = @head_comment
-          line_end = @content_end
-          if offset == content_off && indent < CONTINUATION_INDENT && !@blank
-            @cache = [target, nil, content_off, indent, head, line_end]
-            return nil
-          end
-
-          leaf = @leaf_id
-          limit = @leaf_end
-          while leaf && @pos < text.bytesize
-            read_line
-            break if @leaf_id != leaf
-
-            limit = @leaf_end
-          end
-          limit = text.bytesize if leaf && @leaf_id == leaf
-          limit = @leaf_closed_at if leaf && @leaf_id != leaf
-          limit = line_end if head && offset > content_off
-          @cache = [target, limit, content_off, indent, head, line_end]
-          limit
-        end
-
         private
-
-        # The cached limit of a comment line, see {#comment_limit}
-        #
-        # @param cache [Array] the cached line start, limit, content offset, indent, head flag and line end
-        # @param offset [Integer] byte offset of the comment's `<!--`
-        # @return [Integer, nil] the limit for that comment
-        def cache_limit(cache, offset)
-          return cache[1] if offset == cache[2]
-
-          cache[4] ? cache[5] : cache[1]
-        end
-
-        # Forget the line-local state before reading a line
-        #
-        # @return [void]
-        def reset_line
-          @off = 0
-          @col = 0
-          @consumed = 0
-          @indent = 0
-          @blank = false
-          @missed = false
-          @started = false
-          @leaf_started = false
-          @scan = @text
-          @scan_end = 0
-        end
 
         # Read the next line and update the containers, the open HTML block and the open paragraph
         #
@@ -241,7 +484,7 @@ module LlmDocsBuilder
           reset_line
           @leaf_at_line_start = @leaf_id
           @line_start = @pos
-          line_end = (text.byteindex("\n", @pos) || text.bytesize - 1) + 1
+          line_end = (text.byteindex("\n", @pos) || (text.bytesize - 1)) + 1
           @pos = line_end
           @content_end = line_end
           @content_end -= 1 if last_byte_is?(LINE_FEED_BYTE)
@@ -257,14 +500,6 @@ module LlmDocsBuilder
 
           finish_line
           capture_line
-        end
-
-        # Check whether the line before its break ends with a byte
-        #
-        # @param byte [Integer] the byte
-        # @return [Boolean] true when the line is not empty and ends with it
-        def last_byte_is?(byte)
-          @content_end > @line_start && @text.getbyte(@content_end - 1) == byte
         end
 
         # Capture the line's content position for {#comment_limit}
@@ -306,112 +541,13 @@ module LlmDocsBuilder
           @leaf_started = true
         end
 
-        # Match the open containers against the start of the line
-        #
-        # @return [void]
-        def match_containers
-          @off = @scan.equal?(@text) ? @line_start : 0
-          @col = 0
-          @consumed = 0
-          @matched = 0
-          @containers.each_with_index do |width, index|
-            find_nonspace
-            indent = @col - @consumed
-            if width.zero?
-              break if indent >= CONTINUATION_INDENT || byte_at(@off) != QUOTE_BYTE
-
-              consume_quote
-            elsif @blank
-              break unless @filled[index]
-            elsif indent < width
-              break
-            else
-              @consumed += width
-              @filled[index] = true
-            end
-            @matched += 1
-          end
-          @missed = @matched < @containers.size
-          find_nonspace
-          @indent = @col - @consumed
-        end
-
-        # Consume a blockquote marker and the one space or tab after it
-        #
-        # @return [void]
-        def consume_quote
-          @consumed = @col + 1
-          @off += 1
-          @col = @consumed
-          byte = byte_at(@off)
-          return unless byte == SPACE_BYTE || byte == TAB_BYTE
-
-          @consumed += byte == TAB_BYTE ? TAB_STOP - (@consumed % TAB_STOP) : 1
-          @off += 1
-          @col = @consumed
-        end
-
-        # Move to the next non-blank byte of the line, or to its end when the line is blank
-        #
-        # @return [void]
-        def find_nonspace
-          scan = @scan
-          while @off < @scan_end
-            byte = scan.getbyte(@off)
-            break unless byte == SPACE_BYTE || byte == TAB_BYTE
-
-            @col += byte == TAB_BYTE ? TAB_STOP - (@col % TAB_STOP) : 1
-            @off += 1
-          end
-          @blank = @off >= @scan_end
-        end
-
-        # Byte of the line being matched at a byte offset
-        #
-        # @param offset [Integer] byte offset in the line
-        # @return [Integer, nil] the byte, nil past the line's end
-        def byte_at(offset)
-          @scan.getbyte(offset)
-        end
-
-        # Whether the open HTML block, if any, holds the line
-        #
-        # @return [Boolean] true when the line is HTML content and needs no further starts
-        def continue_html
-          return false unless @html
-          unless @missed
-            if @blank && @html[0] >= 6
-              close_leaf(@line_start)
-              @html = nil
-              return false
-            end
-            join_leaf(@pos)
-            if @html[0] <= 5 && html_line_closes?
-              close_leaf(@pos)
-              @html = nil
-            end
-            return true
-          end
-          close_leaf(@line_start)
-          @html = nil
-          false
-        end
-
-        # Check whether the line holds the closer of the open HTML block
-        #
-        # @return [Boolean] true when it does
-        def html_line_closes?
-          line = @text.byteslice(@off, @content_end - @off)
-          closer = @html[1]
-          closer.is_a?(Regexp) ? line.match?(closer) : line.include?(closer)
-        end
-
         # Try the block starts at the current position, pushing containers until a leaf or no start matches
         #
         # @return [void]
         def try_starts
           loop do
             break if @blank || @indent >= CONTINUATION_INDENT
+
             byte = byte_at(@off)
             break unless byte && byte < 128 && MAYBE_SPECIAL_BYTES.include?(byte.chr)
 
@@ -462,25 +598,6 @@ module LlmDocsBuilder
           :leaf
         end
 
-        # Open an HTML block at the current position
-        #
-        # @return [Symbol] `:leaf` when the line opens one, `:none` otherwise
-        def try_html
-          type = html_type
-          return :none unless type
-
-          drop_missed
-          close_paragraph
-          @html = type
-          open_leaf(@pos)
-          if type[0] <= 5 && html_line_closes?
-            close_leaf(@pos)
-            @html = nil
-          end
-          @leaf_started = true
-          :leaf
-        end
-
         # Try the setext underline, thematic break and list item starts at the current position
         #
         # @return [Symbol] `:container` when a list item opened, `:leaf` when a leaf opened, `:none` otherwise
@@ -522,15 +639,6 @@ module LlmDocsBuilder
           :container
         end
 
-        # Check whether a list marker is followed by whitespace or the line end
-        #
-        # @param marker [String] the matched list marker
-        # @return [Boolean] true when it is
-        def marker_opened?(marker)
-          byte = byte_at(@off + marker.bytesize)
-          byte.nil? || byte == LINE_FEED_BYTE || byte == CARRIAGE_BYTE || byte == SPACE_BYTE || byte == TAB_BYTE
-        end
-
         # Check whether a marker can interrupt the open paragraph
         #
         # @param marker [String] the matched list marker
@@ -538,65 +646,6 @@ module LlmDocsBuilder
         def interrupting_item?(marker)
           rest = @text.byteslice(@off + marker.bytesize, @content_end - @off - marker.bytesize).to_s
           rest.match?(/\A[ \t]*\S/) && (marker.match?(/\A[-+*]/) || marker.delete('.)').to_i == 1)
-        end
-
-        # Open the list item whose marker was just matched and move past it
-        #
-        # @param marker [String] the matched list marker
-        # @return [void]
-        def open_item(marker)
-          @off += marker.bytesize
-          @col += marker.bytesize
-          spaces = 0
-          while spaces < 5
-            byte = byte_at(@off)
-            break unless byte == SPACE_BYTE || byte == TAB_BYTE
-
-            spaces += byte == TAB_BYTE ? TAB_STOP - (@col % TAB_STOP) : 1
-            @col += byte == TAB_BYTE ? TAB_STOP - (@col % TAB_STOP) : 1
-            @off += 1
-          end
-          blank_item = @off >= @scan_end
-          padding = blank_item || spaces >= 5 || spaces < 1 ? marker.bytesize + 1 : marker.bytesize + spaces
-          @consumed = @consumed + @indent + padding
-          @containers[@matched] = @indent + padding
-          @filled[@matched] = !blank_item
-          @matched += 1
-          find_nonspace
-          @indent = @col - @consumed
-        end
-
-        # Classify the HTML block the `<` at the current position opens
-        #
-        # @return [Array, nil] the CommonMark HTML block type and what closes a line of it, nil when the `<`
-        #   opens no block
-        def html_type
-          case byte_at(@off + 1)
-          when QUESTION_BYTE then [3, '?>']
-          when BANG_BYTE
-            head = @text.byteslice(@off, 9).to_s
-            if head.start_with?('<!--') then [2, '-->']
-            elsif head.start_with?('<![CDATA[') then [5, ']]>']
-            elsif letter?(byte_at(@off + 2)) then [4, '>']
-            end
-          else
-            @scanner.pos = @off
-            if @scanner.check(/<#{HTML_TYPE1_PATTERN}/)
-              [1, HTML_TYPE1_CLOSER_PATTERN]
-            elsif (@scanner.pos = @off + 1) && @scanner.check(HTML_TAG_BLOCK_START_PATTERN)
-              [6, nil]
-            elsif !@paragraph && (@scanner.pos = @off) && @scanner.check(TYPE7_LINE_PATTERN)
-              [7, nil]
-            end
-          end
-        end
-
-        # Check whether a byte is an ASCII letter
-        #
-        # @param byte [Integer, nil] the byte
-        # @return [Boolean] true for `A` to `Z` and `a` to `z`
-        def letter?(byte)
-          (65..90).cover?(byte) || (97..122).cover?(byte)
         end
 
         # Drop the containers the line did not match, as the first block start does
@@ -680,7 +729,7 @@ module LlmDocsBuilder
         :HTML_TYPE1_CLOSER_PATTERN, :TYPE7_ATTR_PATTERN, :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN,
         :SETEXT_UNDERLINE_PATTERN, :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE, :SPACE_BYTE, :LINE_FEED_BYTE,
         :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE, :QUESTION_BYTE, :HASH_BYTE, :TAB_BYTE, :CONTINUATION_INDENT,
-        :TAB_STOP, :BlockState
+        :TAB_STOP, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
 
       private
 
@@ -729,7 +778,7 @@ module LlmDocsBuilder
       # @yieldparam span [String] inline code span
       # @yieldreturn [String] replacement for the span
       # @return [String] content without comments and with inline code spans replaced
-      def remove_comments_and_replace_inline_code(text, code_blocks)
+      def remove_comments_and_replace_inline_code(text, code_blocks, &)
         scanner = StringScanner.new(text, fixed_anchor: true)
         state = BlockState.new(text, code_blocks)
         out = +''
@@ -743,17 +792,16 @@ module LlmDocsBuilder
 
           if text.getbyte(start) == BACKTICK_BYTE
             scanner.pos = start
-            next scanner.pos += 1 unless scanner.skip(INLINE_CODE_PATTERN)
-
-            replacement = yield(text.byteslice(start, scanner.pos - start))
+            replacement = inline_code_replacement(text, scanner, start, &)
+            next scanner.pos += 1 if replacement.nil?
           else
             limit = state.comment_limit(start)
             next if limit && start < plain_until
 
             next_end = text.byteindex(COMMENT_END_PATTERN, start + 4) if next_end < start + 4
-            if next_end.nil?
-              next start_pattern = BACKTICK_PATTERN
-            elsif limit.nil? || next_end + 3 <= limit
+            next start_pattern = BACKTICK_PATTERN if next_end.nil?
+
+            if limit.nil? || next_end + 3 <= limit
               scanner.pos = next_end + 3
               replacement = ''
             else
@@ -768,6 +816,20 @@ module LlmDocsBuilder
         end
 
         out << text.byteslice(copied..)
+      end
+
+      # The replacement for the inline code span starting at a byte offset, the scanner left past the span
+      #
+      # @param text [String] markdown content
+      # @param scanner [StringScanner] scan of the content, placed at the span's start
+      # @param start [Integer] byte offset of the span's first backtick
+      # @yieldparam span [String] inline code span
+      # @yieldreturn [String] replacement for the span
+      # @return [String, nil] the replacement, nil when no span starts at the offset
+      def inline_code_replacement(text, scanner, start)
+        return nil unless scanner.skip(INLINE_CODE_PATTERN)
+
+        yield(text.byteslice(start, scanner.pos - start))
       end
 
       # Replace fenced and indented code blocks
