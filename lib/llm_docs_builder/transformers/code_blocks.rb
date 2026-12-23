@@ -394,11 +394,10 @@ module LlmDocsBuilder
 
         # Whether a comment closes at its first `-->` without the block pass deciding it
         #
-        # It does when the `-->` is on the comment's own line, or when no line between can end the
-        # comment's block: the comment starts its line at column 0, which makes it an HTML block
-        # comment running to its `-->`, or its line only continues a paragraph and so do all lines
-        # up to the `-->`. A `>` before the `-->` could close an open HTML block and a line that can
-        # open a block could end the paragraph, so those go the slow way.
+        # It does when the `-->` is on the comment's own line, or when no line between ends its
+        # block: the comment starts its line at column 0 (an HTML block comment running to its
+        # `-->`), or its line and all lines up to the `-->` only continue a paragraph. A `>` before
+        # the `-->` or a block-starting line could end the block early; those go the slow way.
         #
         # @param start [Integer] byte offset of the comment's `<!--`
         # @param next_end [Integer] byte offset of the first `-->` after the comment
