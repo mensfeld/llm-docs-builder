@@ -553,6 +553,33 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(times[1] / times[0]).to be < 8
       end
 
+      it 'scans closed multi-line comments in one paragraph in linear time' do
+        times = [2000, 8000].map do |count|
+          content = "text <!-- a\nb --> c\n" * count
+          Array.new(3) do
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            transformer.transform(content, remove_comments: true)
+            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+          end.min
+        end
+
+        expect(times[1] / times[0]).to be < 8
+      end
+
+      it 'scans closed multi-line comments in one list item in linear time' do
+        times = [2000, 8000].map do |count|
+          middle = "  b --> c\n  text <!-- a\n"
+          content = "- text <!-- a\n#{middle * (count - 1)}  b --> c\n"
+          Array.new(3) do
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            transformer.transform(content, remove_comments: true)
+            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+          end.min
+        end
+
+        expect(times[1] / times[0]).to be < 8
+      end
+
       it 'scans many comments on one line in linear time' do
         line = "#{'x <!-- c --> ' * 256_000}<!-- open\n"
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)

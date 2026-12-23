@@ -51,9 +51,6 @@ module LlmDocsBuilder
       # Byte of a backtick
       BACKTICK_BYTE = '`'.ord
 
-      # End of an HTML comment
-      COMMENT_END_PATTERN = /-->/
-
       # Tag names of the CommonMark HTML block type 6 that can interrupt a paragraph, open (`<div>`) or closed
       # (`</div>`)
       HTML_BLOCK_TAGS = 'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|' \
@@ -96,6 +93,10 @@ module LlmDocsBuilder
       # A line the fast skip of the block pass cannot pass: one that can start a block, is indented as code,
       # is blank, or holds a code block placeholder; every other line only continues the paragraph before it
       FAST_STOP_PATTERN = /^(?: {0,3}[>#<*_+=\d-]| {4}\S| *\t|\u0000| *(?=\r?\n))/
+
+      # {CodeBlocks::FAST_STOP_PATTERN} anchored on a literal newline instead of `^`, so the search can
+      # use the string search fast path; the match starts at the newline, one byte before the line start
+      FAST_STOP_LINE_PATTERN = /\n(?: {0,3}[>#<*_+=\d-]| {4}\S| *\t|\u0000| *(?=\r?\n))/
 
       # Byte of a blockquote marker
       QUOTE_BYTE = '>'.ord
@@ -371,7 +372,7 @@ module LlmDocsBuilder
         # @return [String, nil, Symbol] '' when the comment is removed, nil when it stays as text,
         #   :exhausted when no `-->` remains after it, so no later comment can close either
         def comment_step(scanner, start)
-          @next_end = @text.byteindex(COMMENT_END_PATTERN, start + 4) if @next_end < start + 4
+          @next_end = @text.byteindex('-->', start + 4) if @next_end < start + 4
           track_comment_line(start)
           if @next_end && start >= @plain_until && comment_closes(start, @next_end)
             scanner.pos = @next_end + 3
@@ -403,15 +404,32 @@ module LlmDocsBuilder
         # @param next_end [Integer] byte offset of the first `-->` after the comment
         # @return [Boolean] true when the comment surely closes there
         def comment_closes(start, next_end)
-          return true if next_end < @scan_line_end
+          return true if next_end < @scan_line_end || start == @scan_line_start
           return false if start > @scan_line_start &&
-                          @text.byteindex(FAST_STOP_PATTERN, @scan_line_start) == @scan_line_start
+                          next_stop(@scan_line_start) == @scan_line_start
 
           closer = @text.byteindex('>', @scan_line_end)
           return false if closer && closer < next_end
 
-          stop = @text.byteindex(FAST_STOP_PATTERN, @scan_line_end)
-          stop.nil? || next_end < stop
+          stop = next_stop(@scan_line_end)
+          stop.nil? || next_end <= stop
+        end
+
+        # The first line at or after a byte offset that {CodeBlocks::FAST_STOP_PATTERN} matches, cached
+        #
+        # The cached answer holds for any query at or after the last query and at or before the answer,
+        # so a scan that walks forward over the same lines pays for the search once.
+        #
+        # @param from [Integer] byte offset to search from
+        # @return [Integer, nil] offset of that line start, nil when no line matches
+        def next_stop(from)
+          return @stop if @stop_from && from >= @stop_from && (@stop.nil? || from <= @stop)
+
+          @stop_from = from
+          return @stop = @text.byteindex(FAST_STOP_PATTERN, from) if from.zero?
+
+          from -= 1 if @text.getbyte(from - 1) == LINE_FEED_BYTE
+          @stop = @text.byteindex(FAST_STOP_LINE_PATTERN, from)&.succ
         end
 
         # Remember the line of the comment at a byte offset, found once per line
@@ -511,7 +529,7 @@ module LlmDocsBuilder
         # @return [void]
         def fast_forward(target)
           while @pos < target
-            stop = @text.byteindex(FAST_STOP_PATTERN, @pos)
+            stop = next_stop(@pos)
             stop = target if stop.nil? || stop > target
             apply_boring_run(stop) if stop > @pos
             break if stop >= target
@@ -542,7 +560,7 @@ module LlmDocsBuilder
         #
         # @return [void]
         def fast_run_to_stop
-          stop = @text.byteindex(FAST_STOP_PATTERN, @pos)
+          stop = next_stop(@pos)
           apply_boring_run(stop.nil? ? @text.bytesize : stop) if stop.nil? || stop > @pos
         end
 
@@ -600,6 +618,8 @@ module LlmDocsBuilder
           @plain_until = 0
           @scan_line_start = 0
           @scan_line_end = -1
+          @stop_from = nil
+          @stop = nil
           reset_line
         end
 
@@ -854,11 +874,12 @@ module LlmDocsBuilder
         :LIST_ITEM_PATTERN, :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :CODE_PLACEHOLDER_PATTERN,
         :CODE_BLOCK_PLACEHOLDER_PATTERN, :CODE_BLOCK_LINE_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
         :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE,
-        :COMMENT_END_PATTERN, :HTML_BLOCK_TAGS, :HTML_TAG_BLOCK_START_PATTERN, :HTML_TYPE1_PATTERN,
+        :HTML_BLOCK_TAGS, :HTML_TAG_BLOCK_START_PATTERN, :HTML_TYPE1_PATTERN,
         :HTML_TYPE1_CLOSER_PATTERN, :TYPE7_ATTR_PATTERN, :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN,
         :SETEXT_UNDERLINE_PATTERN, :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE, :SPACE_BYTE, :LINE_FEED_BYTE,
         :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE, :QUESTION_BYTE, :HASH_BYTE, :TAB_BYTE, :CONTINUATION_INDENT,
-        :TAB_STOP, :FAST_STOP_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
+        :TAB_STOP, :FAST_STOP_PATTERN, :FAST_STOP_LINE_PATTERN, :HtmlBlocks, :LineMatching,
+        :CommentLimits, :BlockState
 
       private
 
