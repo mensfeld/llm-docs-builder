@@ -953,6 +953,7 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'after a four-dash thematic break that closes a list' => "- item\n----\npara\n    <!-- c\n\nd -->\ne\n",
         'after a thematic break inside a list item' => "- item\n  ***\npara\n    <!-- c\n\nd -->\ne\n",
         'after a fence that closes a list' => "- item\n```\ncode\n```\npara\n    <!-- c\n\nd -->\ne\n",
+        'after an HTML block that closes a list' => "- item\n<div>\npara\n    <!-- c\n\nd -->\ne\n",
         'after a heading that closes a list in a blockquote' =>
           "> - item\n> # H\n> para\n>     <!-- c\n>\n> d -->\ne\n",
         'after a heading in a list item' => "- item\n  # H\npara\n    <!-- c\n\nd -->\ne\n",
@@ -967,14 +968,6 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
           expect(result).to eq(content)
         end
-      end
-
-      it 'removes a comment inside an HTML block that closes a list at its first end' do
-        content = "- item\n<div>\npara\n    <!-- c\n\nd -->\ne\n"
-
-        result = transformer.transform(content, remove_comments: true)
-
-        expect(result).to eq("- item\n<div>\npara\n    \ne\n")
       end
 
       it 'keeps an indented comment as text below a list closed after an earlier indented comment' do

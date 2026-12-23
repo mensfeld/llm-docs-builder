@@ -12,12 +12,8 @@ module LlmDocsBuilder
       # Opening line of a fenced code block
       FENCE_OPENING_PATTERN = /\A[ \t]*(`{3,}|~{3,})/
 
-      # Blockquote markers, matched atomically: a shorter run leaves a `>` that no pattern after them can start
-      # with, and trying each one on every quoted line is slow
-      BLOCKQUOTE_MARKERS_PATTERN = /(?>(?: {0,3}> ?)*)/
-
-      # Blockquote markers at the start of a line
-      BLOCKQUOTE_PREFIX_PATTERN = /\A#{BLOCKQUOTE_MARKERS_PATTERN}/
+      # Blockquote markers at the start of a line, each with its optional following space
+      BLOCKQUOTE_PREFIX_PATTERN = /(?>(?: {0,3}> ?)*)/
 
       # List item marker: a bullet, or an ordinal followed by `.` or `)`
       LIST_MARKER_PATTERN = /[-+*]|\d{1,9}[.)]/
@@ -31,23 +27,14 @@ module LlmDocsBuilder
       # ATX heading line
       ATX_HEADING_PATTERN = /\A#{ATX_HEADING_MARKER_PATTERN}/
 
-      # Start of an ATX heading line
-      ATX_HEADING_LINE_PATTERN = /#{BLOCKQUOTE_MARKERS_PATTERN} {0,3}#{ATX_HEADING_MARKER_PATTERN}/
-
       # Placeholder that stands in for a protected code fragment; a code block's ends with `b`
       CODE_PLACEHOLDER_PATTERN = /\u0000(\d+)b?\u0000/
 
       # Placeholder standing in for a protected code block, the one carrying the `b` marker
       CODE_BLOCK_PLACEHOLDER_PATTERN = /\u0000\d+b\u0000/
 
-      # First character that is not a space or a tab
-      NON_BLANK_PATTERN = /[^ \t]/
-
-      # Any character that is not whitespace, so a line break does not match it
-      NON_WHITESPACE_PATTERN = /\S/
-
-      # Index in a code block placeholder that starts a line
-      CODE_BLOCK_INDEX_PATTERN = /\u0000(\d+)(?=b\u0000)/
+      # A code block placeholder alone on its line
+      CODE_BLOCK_LINE_PATTERN = /\u0000(\d+)b\u0000[ \t]*(?=\r?\n|\z)/
 
       # Placeholder standing in for protected inline code, the one without a marker
       INLINE_CODE_PLACEHOLDER_PATTERN = /\u0000\d+\u0000/
@@ -64,9 +51,6 @@ module LlmDocsBuilder
       # Byte of a backtick
       BACKTICK_BYTE = '`'.ord
 
-      # Last byte of the end of an HTML comment
-      COMMENT_END_BYTE = '>'.ord
-
       # End of an HTML comment
       COMMENT_END_PATTERN = /-->/
 
@@ -78,101 +62,60 @@ module LlmDocsBuilder
                         'ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|' \
                         'thead|title|tr|track|ul'
 
-      # Start of a CommonMark HTML block type 6 line: a sectioning tag followed by whitespace, `>`, `/>` or the
-      # line end
+      # A CommonMark HTML block type 6 tag after its `<`: open (`div>`) or closed (`/div>`), followed by
+      # whitespace, `/>` or the line end
       HTML_TAG_BLOCK_START_PATTERN = %r{/?(?i:#{HTML_BLOCK_TAGS})(?=[ \t\r\n]|/?>)}
 
       # A CommonMark HTML block type 1 tag after its `<`: followed by whitespace, `>` or the line end
       HTML_TYPE1_PATTERN = /(?i:script|pre|textarea|style)(?=[ \t\r\n]|>)/
 
-      # Start of an HTML block that can interrupt a paragraph: CommonMark HTML block types 1-6, an HTML comment
-      # included; type 7 cannot interrupt one
-      HTML_BLOCK_START_PATTERN =
-        /<(?:#{HTML_TYPE1_PATTERN}|!--|\?|![A-Za-z]|!\[CDATA\[|#{HTML_TAG_BLOCK_START_PATTERN})/
+      # The line that closes a CommonMark HTML block type 1, holding any of its four closing tags
+      HTML_TYPE1_CLOSER_PATTERN = %r{</(?:script|pre|textarea|style)>}i
 
-      # An HTML block start at the beginning of a line, after blockquote markers and up to three spaces
-      LINE_HTML_BLOCK_START_PATTERN = /(?:#{BLOCKQUOTE_MARKERS_PATTERN})? {0,3}#{HTML_BLOCK_START_PATTERN}/
-
-      # The `<` of a line that could open an HTML block, the type 7 start included
-      LINE_HTML_LT_PATTERN = /(?:#{BLOCKQUOTE_MARKERS_PATTERN})? {0,3}(?=<)/
-
-      # An HTML comment at the beginning of a line, after blockquote markers and up to three spaces
-      LINE_COMMENT_START_PATTERN = /(?:#{BLOCKQUOTE_MARKERS_PATTERN})? {0,3}<!--/
-
-      # The next line that could open an HTML block
-      NEXT_HTML_LINE_PATTERN = /(?:\A|(?<=\n))#{LINE_HTML_LT_PATTERN.source}/
-
-      # An attribute of a complete HTML tag: a name with an optional value, or a quoted value
-      TYPE7_ATTR_PATTERN = %r{[ \t]+[^\s"'>/]+(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?}
+      # An attribute of a complete HTML tag: a name with an optional value; a quoted value stays on its line
+      TYPE7_ATTR_PATTERN = %r{[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*\
+(?:"[^"\n]*"|'[^'\n]*'|[^\s"'=<>`]+))?}
 
       # A complete HTML tag alone on its line: a CommonMark HTML block type 7 start, which cannot interrupt a
-      # paragraph and so opens a block only after a blank line
-      TYPE7_LINE_PATTERN = %r{</?[A-Za-z][A-Za-z0-9-]*(?:#{TYPE7_ATTR_PATTERN})*[ \t]*/?>[ \t]*(?=\r?\n|\z)}
+      # paragraph and so opens a block only after a blank line; a closing tag takes no attributes
+      TYPE7_LINE_PATTERN = %r{<(?:[A-Za-z][A-Za-z0-9-]*(?:#{TYPE7_ATTR_PATTERN})*[ \t]*/?>|\
+[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*(?=\r?\n|\z)}
 
       # Thematic break line: three or more of one of `*`, `_` or `-`, spaces or tabs between them, to the line end
       THEMATIC_BREAK_PATTERN =
-        /(?:\*[ \t]*\*[ \t]*\*[ \t]*\**|_[ \t]*_[ \t]*_[ \t]*_*|-[ \t]*-[ \t]*-[ \t]*-*)(?=\r?\n)/
+        /(?:\*[ \t]*\*[ \t]*\*[ \t]*\**|_[ \t]*_[ \t]*_[ \t]*_*|-[ \t]*-[ \t]*-[ \t]*-*)(?=\r?\n|\z)/
 
       # Setext heading underline: a run of `=` or of `-` to the line end
-      SETEXT_UNDERLINE_PATTERN = /[=-]+[ \t]*(?=\r?\n)/
+      SETEXT_UNDERLINE_PATTERN = /(?:=+|-+)[ \t]*(?=\r?\n|\z)/
 
-      # Start of a line that interrupts a paragraph: an ATX heading, a thematic break or an HTML block; the
-      # indentation and blockquote markers that may precede it come from {CodeBlocks#PARAGRAPH_END_LINE_PATTERN}
-      BLOCK_INTERRUPT_PATTERN = /#{ATX_HEADING_MARKER_PATTERN}|#{THEMATIC_BREAK_PATTERN}|#{HTML_BLOCK_START_PATTERN}/
+      # First characters of a line that can start a block: an ATX heading, a fence, a list marker, a blockquote
+      # marker, an HTML tag or a setext underline; a line starting with anything else only continues the
+      # paragraph before it, as in CommonMark's maybe-special check
+      MAYBE_SPECIAL_BYTES = '#`~*+_=<>0123456789-'
 
-      # Start of a line that ends the paragraph before it: an ATX heading, a thematic break, an HTML block that can
-      # interrupt a paragraph (an HTML comment included) or a code block
-      PARAGRAPH_END_LINE_PATTERN =
-        /#{BLOCKQUOTE_MARKERS_PATTERN} {0,3}(?:#{BLOCK_INTERRUPT_PATTERN})|#{CODE_BLOCK_PLACEHOLDER_PATTERN}/
+      # Byte of a blockquote marker
+      QUOTE_BYTE = '>'.ord
 
-      # Start of a line that starts a list item able to interrupt a paragraph: a bullet, or an ordinal that starts
-      # with 1, then whitespace and text; an empty item or an ordinal not starting with 1 cannot interrupt one
-      LIST_ITEM_INTERRUPT_LINE_PATTERN = /#{BLOCKQUOTE_MARKERS_PATTERN} {0,3}(?:[-+*]|0{0,8}1[.)])[ \t]+[^ \t\r\n]/
+      # Byte of a space
+      SPACE_BYTE = ' '.ord
 
-      # Start of a line whose text sits in a blockquote, with list markers allowed before the `>` markers
-      QUOTED_LINE_PATTERN = /(?:[ \t]*(?:>|#{LIST_MARKER_PATTERN}[ \t]))*[ \t]*>/
+      # Byte of a line feed
+      LINE_FEED_BYTE = "\n".ord
 
-      # One or more blockquote markers at a line start, to prefix the line ends of a quoted comment
-      QUOTED_MARKER_PATTERN = /(?: {0,3}> ?)+/
+      # Byte of a carriage return
+      CARRIAGE_BYTE = "\r".ord
 
-      # Start of an unquoted line that starts a list item: outside a blockquote any ordinal starts an item, as
-      # no paragraph is open there for it to fail to interrupt
-      UNQUOTED_LIST_ITEM_LINE_PATTERN = / {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+[^ \t\r\n]/
+      # Byte of `<`
+      LT_BYTE = '<'.ord
 
-      # Line start that ends an inline HTML comment's paragraph: a blank line (one holding only `>` markers in a
-      # blockquote), a paragraph-ending line or a list item that interrupts the paragraph
-      COMMENT_END_LINE_PATTERN =
-        /[ \t>]*\r?\n|(?=#{PARAGRAPH_END_LINE_PATTERN})|(?=#{LIST_ITEM_INTERRUPT_LINE_PATTERN})/
+      # Byte of `!`
+      BANG_BYTE = '!'.ord
 
-      # Line starts that end an inline comment's paragraph on top of the shared ones: a sibling list item left of
-      # the content column of the item holding the comment, a setext underline at or right of that column, and,
-      # outside a blockquote, a blockquote start. The comment's container picks them, see
-      # {CodeBlocks#inline_comment_end_pattern}; a same-depth `>` line continues a quoted paragraph and a setext
-      # underline left of the item's content is lazy text, so neither ends it.
+      # Byte of `?`
+      QUESTION_BYTE = '?'.ord
 
-      # End of an HTML comment on an ATX heading line, or the end of that line
-      HEADING_COMMENT_END_PATTERN = /-->|\n/
-
-      # Start of a line that starts an HTML block comment: indentation and blockquote or list markers, then `<!--`
-      BLOCK_COMMENT_LINE_PATTERN = /(?:[ \t]*(?:>|#{LIST_MARKER_PATTERN}[ \t]))*[ \t]*<!--/
-
-      # Rest of a blank line
-      BLANK_LINE_PATTERN = /[ \t]*\r?\n/
-
-      # Indentation at the start of a line
-      INDENT_PATTERN = /[ \t]*/
-
-      # List item marker and the spaces after it, up to the item's content
-      LIST_ITEM_OPENING_PATTERN = /#{LIST_MARKER_PATTERN}[ \t]+/
-
-      # Text that starts a list item line, after its line break
-      LIST_ITEM_LINE_PATTERN = /#{BLOCKQUOTE_MARKERS_PATTERN}#{INDENT_PATTERN}#{LIST_ITEM_OPENING_PATTERN}/
-
-      # List item line at the start of the content
-      FIRST_LIST_ITEM_LINE_PATTERN = /\A#{LIST_ITEM_LINE_PATTERN}/
-
-      # Line break before a line that starts a list item, anchored on the break as `^` would be tried at every byte
-      NEXT_LIST_ITEM_LINE_PATTERN = /\n#{LIST_ITEM_LINE_PATTERN}/
+      # Byte of `#`
+      HASH_BYTE = '#'.ord
 
       # Byte of a tab
       TAB_BYTE = "\t".ord
@@ -183,87 +126,561 @@ module LlmDocsBuilder
       # Tab stop width: a tab advances to the next multiple of it
       TAB_STOP = 4
 
-      # Where the list item pass of a comment scan stands, see {CodeBlocks#container_column}
-      class ListState
-        # @return [Integer] byte offset of the next line to read
-        attr_accessor :next_line
-
-        # @return [Boolean] whether a blank line or a paragraph-ending line came before the next line, so that it
-        #   cannot be a lazy paragraph continuation
-        attr_accessor :paragraph_closed
-
-        # @return [Integer] byte offset of the next line that starts a list item, -1 before the first search
-        attr_accessor :next_item_line
-
-        # @return [Array<Integer>] content columns of the open list items, innermost last
-        attr_reader :columns
-
-        # @return [Integer] nesting depth of the blockquote markers the open items sit inside, 0 outside quotes
-        attr_accessor :quote_depth
-
-        # @return [Array<String>] original code blocks by placeholder index, as a code block's placeholder starts
-        #   its line where the block's first line may have been indented
-        attr_reader :code_blocks
-
-        # Start before the first line, with no list item open
+      # Where the block pass of a comment scan stands: the containers, the open HTML block and the open
+      # paragraph at the line the pass has reached
+      #
+      # The pass reads each line of the content at most once, forward only, and answers which byte offset the
+      # `-->` of a comment must precede: the end of the leaf block holding the comment. A comment that starts
+      # its own line is an HTML block comment and has no such end.
+      class BlockState
+        # Start before the first line, with no container, HTML block or paragraph open
         #
-        # @param code_blocks [Array<String>] original code blocks by placeholder index
-        def initialize(code_blocks)
-          @next_line = 0
-          @paragraph_closed = true
-          @next_item_line = -1
-          @columns = []
-          @quote_depth = 0
+        # @param text [String] markdown content with code blocks replaced by placeholders
+        # @param code_blocks [Array<String>] original code blocks by placeholder index, as a code block's
+        #   placeholder starts its line where the block's first line may have been indented
+        def initialize(text, code_blocks)
+          @text = text
           @code_blocks = code_blocks
+          @scanner = StringScanner.new(text)
+          @pos = 0
+          @containers = []
+          @filled = []
+          @matched = 0
+          @paragraph = false
+          @html = nil
+          @leaf_id = nil
+          @next_leaf_id = 0
+          @leaf_at_line_start = nil
+          @leaf_closed_at = 0
+          @leaf_end = 0
+          @line_start = 0
+          @content_end = 0
+          @content_off = 0
+          @line_indent = 0
+          @head_comment = false
+          @cache = nil
+          reset_line
         end
-      end
 
-      # Where the line passes of a comment scan stand, see {CodeBlocks#html_open?} and {CodeBlocks#lazy_quoted?}
-      class HtmlState
-        # @return [Integer] byte offset of the next line to read
-        attr_accessor :next_line
-
-        # @return [Array, nil] the open HTML block: its CommonMark type and what closes a line of it, a string a
-        #   line holds or nil for a blank line, nil when no block is open
-        attr_accessor :open
-
-        # @return [Boolean] whether the content holds a `>` at all, so that lazy blockquote walks can be skipped
-        attr_reader :quoted_any
-
-        # @return [Integer] byte offset of the line of the last comment whose quote was decided, -1 before any
-        attr_accessor :lazy_line
-
-        # @return [Boolean] whether that line is quoted, so that a later walk can stop there
-        attr_accessor :lazy_quoted
-
-        # Start before the first line, with no HTML block open and no quote decided
+        # The byte offset the `-->` of the comment at a byte offset must precede
         #
-        # @param text [String] markdown content, to note whether it holds a `>` at all
-        def initialize(text)
-          @next_line = 0
-          @open = nil
-          @quoted_any = text.include?('>')
-          @lazy_line = -1
-          @lazy_quoted = false
+        # @param offset [Integer] byte offset of the comment's `<!--`
+        # @return [Integer, nil] offset of the end of the block holding the comment, nil when the comment
+        #   starts its own line and runs to its `-->` wherever that is
+        def comment_limit(offset)
+          text = @text
+          cache = @cache
+          if cache && offset >= cache[0] && offset <= cache[5]
+            return cache_limit(cache, offset)
+          end
+
+          target = (text.byterindex("\n", offset) || -1) + 1
+          if cache && cache[1] && target > cache[0] && target < cache[1]
+            return cache[1]
+          end
+
+          read_line while @pos <= target
+          content_off = @content_off
+          indent = @line_indent
+          head = @head_comment
+          line_end = @content_end
+          if offset == content_off && indent < CONTINUATION_INDENT && !@blank
+            @cache = [target, nil, content_off, indent, head, line_end]
+            return nil
+          end
+
+          leaf = @leaf_id
+          limit = @leaf_end
+          while leaf && @pos < text.bytesize
+            read_line
+            break if @leaf_id != leaf
+
+            limit = @leaf_end
+          end
+          limit = text.bytesize if leaf && @leaf_id == leaf
+          limit = @leaf_closed_at if leaf && @leaf_id != leaf
+          limit = line_end if head && offset > content_off
+          @cache = [target, limit, content_off, indent, head, line_end]
+          limit
+        end
+
+        private
+
+        # The cached limit of a comment line, see {#comment_limit}
+        #
+        # @param cache [Array] the cached line start, limit, content offset, indent, head flag and line end
+        # @param offset [Integer] byte offset of the comment's `<!--`
+        # @return [Integer, nil] the limit for that comment
+        def cache_limit(cache, offset)
+          return cache[1] if offset == cache[2]
+
+          cache[4] ? cache[5] : cache[1]
+        end
+
+        # Forget the line-local state before reading a line
+        #
+        # @return [void]
+        def reset_line
+          @off = 0
+          @col = 0
+          @consumed = 0
+          @indent = 0
+          @blank = false
+          @missed = false
+          @started = false
+          @leaf_started = false
+          @scan = @text
+          @scan_end = 0
+        end
+
+        # Read the next line and update the containers, the open HTML block and the open paragraph
+        #
+        # @return [void]
+        def read_line
+          text = @text
+          reset_line
+          @leaf_at_line_start = @leaf_id
+          @line_start = @pos
+          line_end = (text.byteindex("\n", @pos) || text.bytesize - 1) + 1
+          @pos = line_end
+          @content_end = line_end
+          @content_end -= 1 if last_byte_is?(LINE_FEED_BYTE)
+          @content_end -= 1 if last_byte_is?(CARRIAGE_BYTE)
+          @scan_end = @content_end
+          return read_placeholder_line if placeholder_line?
+
+          match_containers
+          return capture_line if continue_html
+
+          try_starts
+          return capture_line if @leaf_started
+
+          finish_line
+          capture_line
+        end
+
+        # Check whether the line before its break ends with a byte
+        #
+        # @param byte [Integer] the byte
+        # @return [Boolean] true when the line is not empty and ends with it
+        def last_byte_is?(byte)
+          @content_end > @line_start && @text.getbyte(@content_end - 1) == byte
+        end
+
+        # Capture the line's content position for {#comment_limit}
+        #
+        # @return [void]
+        def capture_line
+          @content_off = @off
+          @line_indent = @indent
+          @head_comment = !@blank && @text.byteslice(@off, 4) == '<!--'
+        end
+
+        # Check whether the line is a code block placeholder
+        #
+        # @return [Boolean] true when the line holds only a code block placeholder
+        def placeholder_line?
+          @scanner.pos = @line_start
+          !@scanner.check(CODE_BLOCK_LINE_PATTERN).nil?
+        end
+
+        # Read a code block placeholder line: its containers are those of the block's original first line and
+        # its leaf is the code itself, which closes the paragraph before it
+        #
+        # @return [void]
+        def read_placeholder_line
+          @scanner.pos = @line_start
+          code = @code_blocks[@scanner.check(CODE_BLOCK_LINE_PATTERN)[1].to_i]
+          stand_in = code[/\A[^\r\n]*/]
+          @scan = stand_in
+          @scan_end = stand_in.bytesize
+          match_containers
+          if @html && !@missed
+            join_leaf(@pos)
+            return
+          end
+          drop_missed
+          close_paragraph
+          open_leaf(@pos)
+          close_leaf(@pos)
+          @leaf_started = true
+        end
+
+        # Match the open containers against the start of the line
+        #
+        # @return [void]
+        def match_containers
+          @off = @scan.equal?(@text) ? @line_start : 0
+          @col = 0
+          @consumed = 0
+          @matched = 0
+          @containers.each_with_index do |width, index|
+            find_nonspace
+            indent = @col - @consumed
+            if width.zero?
+              break if indent >= CONTINUATION_INDENT || byte_at(@off) != QUOTE_BYTE
+
+              consume_quote
+            elsif @blank
+              break unless @filled[index]
+            elsif indent < width
+              break
+            else
+              @consumed += width
+              @filled[index] = true
+            end
+            @matched += 1
+          end
+          @missed = @matched < @containers.size
+          find_nonspace
+          @indent = @col - @consumed
+        end
+
+        # Consume a blockquote marker and the one space or tab after it
+        #
+        # @return [void]
+        def consume_quote
+          @consumed = @col + 1
+          @off += 1
+          @col = @consumed
+          byte = byte_at(@off)
+          return unless byte == SPACE_BYTE || byte == TAB_BYTE
+
+          @consumed += byte == TAB_BYTE ? TAB_STOP - (@consumed % TAB_STOP) : 1
+          @off += 1
+          @col = @consumed
+        end
+
+        # Move to the next non-blank byte of the line, or to its end when the line is blank
+        #
+        # @return [void]
+        def find_nonspace
+          scan = @scan
+          while @off < @scan_end
+            byte = scan.getbyte(@off)
+            break unless byte == SPACE_BYTE || byte == TAB_BYTE
+
+            @col += byte == TAB_BYTE ? TAB_STOP - (@col % TAB_STOP) : 1
+            @off += 1
+          end
+          @blank = @off >= @scan_end
+        end
+
+        # Byte of the line being matched at a byte offset
+        #
+        # @param offset [Integer] byte offset in the line
+        # @return [Integer, nil] the byte, nil past the line's end
+        def byte_at(offset)
+          @scan.getbyte(offset)
+        end
+
+        # Whether the open HTML block, if any, holds the line
+        #
+        # @return [Boolean] true when the line is HTML content and needs no further starts
+        def continue_html
+          return false unless @html
+          unless @missed
+            if @blank && @html[0] >= 6
+              close_leaf(@line_start)
+              @html = nil
+              return false
+            end
+            join_leaf(@pos)
+            if @html[0] <= 5 && html_line_closes?
+              close_leaf(@pos)
+              @html = nil
+            end
+            return true
+          end
+          close_leaf(@line_start)
+          @html = nil
+          false
+        end
+
+        # Check whether the line holds the closer of the open HTML block
+        #
+        # @return [Boolean] true when it does
+        def html_line_closes?
+          line = @text.byteslice(@off, @content_end - @off)
+          closer = @html[1]
+          closer.is_a?(Regexp) ? line.match?(closer) : line.include?(closer)
+        end
+
+        # Try the block starts at the current position, pushing containers until a leaf or no start matches
+        #
+        # @return [void]
+        def try_starts
+          loop do
+            break if @blank || @indent >= CONTINUATION_INDENT
+            byte = byte_at(@off)
+            break unless byte && byte < 128 && MAYBE_SPECIAL_BYTES.include?(byte.chr)
+
+            break unless try_start == :container
+          end
+        end
+
+        # Try one block start at the current position
+        #
+        # @return [Symbol] `:container` when a container opened and more starts may follow, `:leaf` when a
+        #   leaf opened, `:none` otherwise
+        def try_start
+          case byte_at(@off)
+          when QUOTE_BYTE then open_quote
+          when HASH_BYTE then try_heading
+          when LT_BYTE then try_html
+          else try_line_start
+          end
+        end
+
+        # Open a blockquote at the current position
+        #
+        # @return [Symbol] `:container`
+        def open_quote
+          drop_missed
+          close_paragraph
+          @containers[@matched] = 0
+          @filled[@matched] = true
+          @matched += 1
+          consume_quote
+          find_nonspace
+          @indent = @col - @consumed
+          :container
+        end
+
+        # Open an ATX heading at the current position
+        #
+        # @return [Symbol] `:leaf` when the line is a heading, `:none` otherwise
+        def try_heading
+          @scanner.pos = @off
+          return :none unless @scanner.check(ATX_HEADING_MARKER_PATTERN)
+
+          drop_missed
+          close_paragraph
+          open_leaf(@pos)
+          close_leaf(@pos)
+          @leaf_started = true
+          :leaf
+        end
+
+        # Open an HTML block at the current position
+        #
+        # @return [Symbol] `:leaf` when the line opens one, `:none` otherwise
+        def try_html
+          type = html_type
+          return :none unless type
+
+          drop_missed
+          close_paragraph
+          @html = type
+          open_leaf(@pos)
+          if type[0] <= 5 && html_line_closes?
+            close_leaf(@pos)
+            @html = nil
+          end
+          @leaf_started = true
+          :leaf
+        end
+
+        # Try the setext underline, thematic break and list item starts at the current position
+        #
+        # @return [Symbol] `:container` when a list item opened, `:leaf` when a leaf opened, `:none` otherwise
+        def try_line_start
+          @scanner.pos = @off
+          if @paragraph && !@missed && @scanner.check(SETEXT_UNDERLINE_PATTERN)
+            drop_missed
+            close_paragraph
+            open_leaf(@pos)
+            close_leaf(@pos)
+            @leaf_started = true
+            return :leaf
+          end
+          if @scanner.check(THEMATIC_BREAK_PATTERN)
+            drop_missed
+            close_paragraph
+            open_leaf(@pos)
+            close_leaf(@pos)
+            @leaf_started = true
+            return :leaf
+          end
+          try_list_item
+        end
+
+        # Open a list item at the current position, if the line starts one
+        #
+        # An ordinal other than 1 and an empty item cannot interrupt an open paragraph.
+        #
+        # @return [Symbol] `:container` when the item opened, `:none` otherwise
+        def try_list_item
+          marker = @scanner.check(LIST_MARKER_PATTERN)
+          return :none unless marker
+          return :none unless marker_opened?(marker)
+          return :none if @paragraph && !@missed && !interrupting_item?(marker)
+
+          drop_missed
+          close_paragraph
+          open_item(marker)
+          :container
+        end
+
+        # Check whether a list marker is followed by whitespace or the line end
+        #
+        # @param marker [String] the matched list marker
+        # @return [Boolean] true when it is
+        def marker_opened?(marker)
+          byte = byte_at(@off + marker.bytesize)
+          byte.nil? || byte == LINE_FEED_BYTE || byte == CARRIAGE_BYTE || byte == SPACE_BYTE || byte == TAB_BYTE
+        end
+
+        # Check whether a marker can interrupt the open paragraph
+        #
+        # @param marker [String] the matched list marker
+        # @return [Boolean] true when text follows the marker on the line and, for an ordinal, it is 1
+        def interrupting_item?(marker)
+          rest = @text.byteslice(@off + marker.bytesize, @content_end - @off - marker.bytesize).to_s
+          rest.match?(/\A[ \t]*\S/) && (marker.match?(/\A[-+*]/) || marker.delete('.)').to_i == 1)
+        end
+
+        # Open the list item whose marker was just matched and move past it
+        #
+        # @param marker [String] the matched list marker
+        # @return [void]
+        def open_item(marker)
+          @off += marker.bytesize
+          @col += marker.bytesize
+          spaces = 0
+          while spaces < 5
+            byte = byte_at(@off)
+            break unless byte == SPACE_BYTE || byte == TAB_BYTE
+
+            spaces += byte == TAB_BYTE ? TAB_STOP - (@col % TAB_STOP) : 1
+            @col += byte == TAB_BYTE ? TAB_STOP - (@col % TAB_STOP) : 1
+            @off += 1
+          end
+          blank_item = @off >= @scan_end
+          padding = blank_item || spaces >= 5 || spaces < 1 ? marker.bytesize + 1 : marker.bytesize + spaces
+          @consumed = @consumed + @indent + padding
+          @containers[@matched] = @indent + padding
+          @filled[@matched] = !blank_item
+          @matched += 1
+          find_nonspace
+          @indent = @col - @consumed
+        end
+
+        # Classify the HTML block the `<` at the current position opens
+        #
+        # @return [Array, nil] the CommonMark HTML block type and what closes a line of it, nil when the `<`
+        #   opens no block
+        def html_type
+          case byte_at(@off + 1)
+          when QUESTION_BYTE then [3, '?>']
+          when BANG_BYTE
+            head = @text.byteslice(@off, 9).to_s
+            if head.start_with?('<!--') then [2, '-->']
+            elsif head.start_with?('<![CDATA[') then [5, ']]>']
+            elsif letter?(byte_at(@off + 2)) then [4, '>']
+            end
+          else
+            @scanner.pos = @off
+            if @scanner.check(/<#{HTML_TYPE1_PATTERN}/)
+              [1, HTML_TYPE1_CLOSER_PATTERN]
+            elsif (@scanner.pos = @off + 1) && @scanner.check(HTML_TAG_BLOCK_START_PATTERN)
+              [6, nil]
+            elsif !@paragraph && (@scanner.pos = @off) && @scanner.check(TYPE7_LINE_PATTERN)
+              [7, nil]
+            end
+          end
+        end
+
+        # Check whether a byte is an ASCII letter
+        #
+        # @param byte [Integer, nil] the byte
+        # @return [Boolean] true for `A` to `Z` and `a` to `z`
+        def letter?(byte)
+          (65..90).cover?(byte) || (97..122).cover?(byte)
+        end
+
+        # Drop the containers the line did not match, as the first block start does
+        #
+        # @return [void]
+        def drop_missed
+          return unless @missed
+
+          @containers.slice!(@matched..)
+          @filled.slice!(@matched..)
+          @missed = false
+          @started = true
+        end
+
+        # Place the line in the paragraph it continues or starts, after no start matched
+        #
+        # @return [void]
+        def finish_line
+          if @missed && !@started && @paragraph && !@blank
+            join_leaf(@pos)
+            return
+          end
+          drop_missed
+          if @blank
+            close_paragraph
+          elsif @paragraph
+            join_leaf(@pos)
+          elsif @indent >= CONTINUATION_INDENT
+            open_leaf(@pos)
+            close_leaf(@pos)
+          else
+            @paragraph = true
+            open_leaf(@pos)
+          end
+        end
+
+        # Close the open paragraph at the line start
+        #
+        # @return [void]
+        def close_paragraph
+          return unless @paragraph
+
+          @paragraph = false
+          close_leaf(@line_start)
+        end
+
+        # Start a new leaf at the line start
+        #
+        # @param line_end [Integer] byte offset just after the line
+        # @return [void]
+        def open_leaf(line_end)
+          @leaf_id = @next_leaf_id
+          @next_leaf_id += 1
+          @leaf_end = line_end
+        end
+
+        # Extend the open leaf to the end of the line
+        #
+        # @param line_end [Integer] byte offset just after the line
+        # @return [void]
+        def join_leaf(line_end)
+          @leaf_end = line_end
+        end
+
+        # End the open leaf at a byte offset
+        #
+        # @param offset [Integer] byte offset where the leaf ends
+        # @return [void]
+        def close_leaf(offset)
+          @leaf_closed_at = offset if @leaf_id == @leaf_at_line_start
+          @leaf_id = nil
+          @leaf_end = offset
         end
       end
 
-      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_MARKERS_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN,
-        :LIST_MARKER_PATTERN, :LIST_ITEM_PATTERN, :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN,
-        :ATX_HEADING_LINE_PATTERN, :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN,
-        :CODE_BLOCK_INDEX_PATTERN, :NON_BLANK_PATTERN, :NON_WHITESPACE_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
-        :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :COMMENT_END_BYTE,
-        :COMMENT_END_PATTERN, :PARAGRAPH_END_LINE_PATTERN, :HEADING_COMMENT_END_PATTERN,
-        :BLOCK_COMMENT_LINE_PATTERN, :BLANK_LINE_PATTERN, :INDENT_PATTERN,
-        :LIST_ITEM_OPENING_PATTERN, :LIST_ITEM_LINE_PATTERN, :FIRST_LIST_ITEM_LINE_PATTERN,
-        :NEXT_LIST_ITEM_LINE_PATTERN, :TAB_BYTE, :CONTINUATION_INDENT, :TAB_STOP, :ListState, :HtmlState,
-        :HTML_BLOCK_TAGS, :HTML_TAG_BLOCK_START_PATTERN, :HTML_BLOCK_START_PATTERN, :HTML_TYPE1_PATTERN,
-        :THEMATIC_BREAK_PATTERN, :SETEXT_UNDERLINE_PATTERN, :BLOCK_INTERRUPT_PATTERN,
-        :LIST_ITEM_INTERRUPT_LINE_PATTERN, :QUOTED_LINE_PATTERN, :COMMENT_END_LINE_PATTERN,
-        :LINE_HTML_BLOCK_START_PATTERN, :LINE_HTML_LT_PATTERN, :LINE_COMMENT_START_PATTERN,
-        :QUOTED_MARKER_PATTERN, :UNQUOTED_LIST_ITEM_LINE_PATTERN,
-        :NEXT_HTML_LINE_PATTERN,
-        :TYPE7_ATTR_PATTERN, :TYPE7_LINE_PATTERN
+      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_MARKER_PATTERN,
+        :LIST_ITEM_PATTERN, :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :CODE_PLACEHOLDER_PATTERN,
+        :CODE_BLOCK_PLACEHOLDER_PATTERN, :CODE_BLOCK_LINE_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
+        :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE,
+        :COMMENT_END_PATTERN, :HTML_BLOCK_TAGS, :HTML_TAG_BLOCK_START_PATTERN, :HTML_TYPE1_PATTERN,
+        :HTML_TYPE1_CLOSER_PATTERN, :TYPE7_ATTR_PATTERN, :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN,
+        :SETEXT_UNDERLINE_PATTERN, :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE, :SPACE_BYTE, :LINE_FEED_BYTE,
+        :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE, :QUESTION_BYTE, :HASH_BYTE, :TAB_BYTE, :CONTINUATION_INDENT,
+        :TAB_STOP, :BlockState
 
       private
 
@@ -271,8 +688,8 @@ module LlmDocsBuilder
       #
       # @param content [String] markdown content
       # @param block_code [Proc, nil] maps each code block before it is protected
-      # @param remove_comments [Boolean, nil] remove HTML comments outside code, in the same scan that finds inline
-      #   code, as a comment that starts first hides backticks inside it
+      # @param remove_comments [Boolean, nil] remove HTML comments outside code, in the same scan that finds
+      #   inline code, as a comment that starts first hides backticks inside it
       # @yieldparam text [String] content with code fragments replaced by placeholders
       # @yieldreturn [String] transformed content
       # @return [String] transformed content with the original code restored
@@ -299,33 +716,27 @@ module LlmDocsBuilder
 
       # Remove HTML comments and replace inline code spans, each hiding the markers of the other inside it
       #
-      # Scans once. A comment that starts an HTML block (its line holds only indentation and blockquote or list
-      # markers before it), sits on a line an HTML block start precedes, or sits inside an HTML block opened on an
-      # earlier line ends at the first `-->`. An inline comment ends there only when its paragraph does not end
-      # first, at a blank line, an ATX heading, a thematic break, a setext underline, a list item, a blockquote, a
-      # line starting an HTML block or a code block, or at the end of its line on a heading: otherwise its `<!--` is
-      # text, like every other inline `<!--` up to that end. The container holding the comment, its list item
-      # content column and whether a blockquote holds it, pick which list items and setext underlines end its
-      # paragraph: a sibling item left of the item's content ends it and a same-depth `>` line continues a quoted
-      # paragraph. Only the first `<!--` on a line can start a block, as the
-      # text before any later one holds a `<`. A comment with no end ends the search for comments, as no later `<!--`
-      # can be closed either.
+      # Scans once. A comment that starts its own line (its line holds only indentation and blockquote or list
+      # markers before it) is an HTML block comment and ends at the first `-->` wherever that is. Any other
+      # comment ends at the first `-->` before the end of the block that holds it: its paragraph, the HTML
+      # block it sits in, or its line when that is a heading. A comment with no such end is text up to that
+      # end, and only the first `<!--` on a line can start a block, as the text before any later one holds a
+      # `<`. A comment with no `-->` after it at all ends the search for comments, as no later `<!--` can be
+      # closed either.
       #
       # @param text [String] markdown content
-      # @param code_blocks [Array<String>] original code blocks by placeholder index, see {ListState#code_blocks}
+      # @param code_blocks [Array<String>] original code blocks by placeholder index
       # @yieldparam span [String] inline code span
       # @yieldreturn [String] replacement for the span
       # @return [String] content without comments and with inline code spans replaced
       def remove_comments_and_replace_inline_code(text, code_blocks)
         scanner = StringScanner.new(text, fixed_anchor: true)
-        lines = StringScanner.new(text)
-        list_state = ListState.new(code_blocks)
-        html_state = HtmlState.new(text)
+        state = BlockState.new(text, code_blocks)
         out = +''
         copied = 0
         start_pattern = COMMENT_OR_BACKTICK_PATTERN
         plain_until = 0
-        spec = [:inline, 0, false, -1, -1]
+        next_end = -1
 
         while scanner.skip_until(start_pattern)
           start = scanner.pos - scanner.matched_size
@@ -336,17 +747,20 @@ module LlmDocsBuilder
 
             replacement = yield(text.byteslice(start, scanner.pos - start))
           else
-            spec = comment_spec(lines, start, spec, list_state, html_state)
-            next if spec[0] != :block && start < plain_until
+            limit = state.comment_limit(start)
+            next if limit && start < plain_until
 
-            case skip_comment(scanner, spec)
-            when nil then next start_pattern = BACKTICK_PATTERN
-            when false
-              plain_until = scanner.pos
-              next scanner.pos = start + 4
+            next_end = text.byteindex(COMMENT_END_PATTERN, start + 4) if next_end < start + 4
+            if next_end.nil?
+              next start_pattern = BACKTICK_PATTERN
+            elsif limit.nil? || next_end + 3 <= limit
+              scanner.pos = next_end + 3
+              replacement = ''
+            else
+              plain_until = limit
+              scanner.pos = start + 4
+              next
             end
-
-            replacement = ''
           end
 
           out << text.byteslice(copied, start - copied) << replacement
@@ -354,476 +768,6 @@ module LlmDocsBuilder
         end
 
         out << text.byteslice(copied..)
-      end
-
-      # Move the scanner past the end of an HTML comment that starts right before it
-      #
-      # @param scanner [StringScanner] scanner placed right after the comment's `<!--`
-      # @param spec [Array] the comment's spec, see {#comment_spec}
-      # @return [Boolean, nil] true when the scanner is past the comment's `-->`, false when it is past the blank
-      #   line or at the line that ends the paragraph first, nil when the comment has no end
-      def skip_comment(scanner, spec)
-        return scanner.skip_until(COMMENT_END_PATTERN) && true if spec[0] == :block
-
-        pattern = if spec[0] == :heading
-                    HEADING_COMMENT_END_PATTERN
-                  else
-                    inline_comment_end_pattern(spec[1], spec[2], spec[4])
-                  end
-        return unless scanner.skip_until(pattern)
-
-        scanner.string.getbyte(scanner.pos - 1) == COMMENT_END_BYTE
-      end
-
-      # End of an inline HTML comment: the shared line ends plus the ends of its container, built once per
-      # container shape
-      #
-      # A blockquote marker at or left of the comment's own quote, or an unquoted list item, opens a block
-      # outside the comment's quote and so ends its paragraph there; a marker right of it nests a quote inside.
-      #
-      # @param column [Integer] content column of the list item holding the comment, 0 outside list items
-      # @param quoted [Boolean] whether a blockquote holds the comment
-      # @param left [Integer] largest indent of a `>` line that ends a quoted comment's paragraph, unused else
-      # @return [Regexp] the comment end pattern for that container
-      def inline_comment_end_pattern(column, quoted, left)
-        @inline_comment_end_patterns ||= {}
-        @inline_comment_end_patterns[[column, quoted, left]] ||= begin
-          markers = quoted ? QUOTED_MARKER_PATTERN.source : ''
-          span = "{#{column},#{column + 3}}"
-          ends = ["(?=#{markers} #{span}(?=#{SETEXT_UNDERLINE_PATTERN.source}))",
-                  "(?=#{markers} {0,#{column + 3}}>)"]
-          if quoted
-            ends << "(?= {0,#{left}}>)" if left >= 0
-            ends << "(?=#{UNQUOTED_LIST_ITEM_LINE_PATTERN.source})"
-          end
-          if column.positive?
-            starts = "(?:#{BLOCK_INTERRUPT_PATTERN.source})|(?:[-+*]|0{0,8}1[.)])[ \t]+[^ \t\r\n]"
-            ends << "(?=#{markers} #{span}(?:#{starts}))"
-            ends << "(?=#{markers} {0,#{column - 1}}(?:#{LIST_MARKER_PATTERN.source})(?=[ \t\r\n]))"
-          end
-          /-->|\n(?=[ \t>#<=_*+\-\d\u0000\r\n])(?:#{COMMENT_END_LINE_PATTERN.source}|#{ends.join('|')})/
-        end
-      end
-
-      # Classify an HTML comment and find its container, reusing the previous line's answer for a later comment
-      # on the same line
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param start [Integer] byte offset of the comment's `<!--`
-      # @param spec [Array] the previous comment's spec, its line's end at index 3
-      # @param list_state [ListState] list item pass state, see {#container_column}
-      # @param html_state [HtmlState] HTML block pass state, see {#html_open?} and {HtmlState#quoted_any}
-      # @return [Array(Symbol, Integer, Boolean, Integer, Integer)] the kind: `:block` when an HTML block holds
-      #   the comment or the comment starts one, `:heading` when its line is an ATX heading, an inline comment
-      #   otherwise; with it the content column of the list item holding the comment (0 outside list items),
-      #   whether a blockquote holds it, the byte offset of the comment's line end, and the largest indent of a
-      #   `>` line that ends its paragraph
-      def comment_spec(lines, start, spec, list_state, html_state)
-        return spec[0] == :block ? [:inline, 0, false, spec[3], -1] : spec if start <= spec[3]
-
-        text = lines.string
-        line_start = (text.byterindex("\n", start) || -1) + 1
-        line_end = text.byteindex("\n", start) || text.bytesize
-        return [:block, 0, false, line_end] if html_open?(lines, line_start, html_state)
-
-        # A `<!--` at the line start is the scan's doing: it is either the comment itself, hidden in code, or a
-        # block comment the scan already passed, never an opener to hold this comment
-        lines.pos = line_start
-        unless lines.match?(LINE_COMMENT_START_PATTERN)
-          opened = lines.match?(LINE_HTML_BLOCK_START_PATTERN)
-          return [:block, 0, false, line_end] if opened && line_start + opened <= start
-        end
-
-        lines.pos = line_start
-        return [:heading, 0, false, line_end] if lines.match?(ATX_HEADING_LINE_PATTERN)
-        return [:block, 0, false, line_end] if block_comment?(lines, start, list_state)
-
-        column = container_column(lines, line_start, list_state)
-        column = own_item_column(lines, line_start, column, html_state)
-        lines.pos = line_start
-        quoted = lines.match?(QUOTED_LINE_PATTERN) || lazy_quoted?(lines, line_start, html_state)
-        left = quoted ? quoted_left(lines, line_start, column) : column + 3
-        html_state.lazy_line = line_start
-        html_state.lazy_quoted = quoted
-        [:inline, column, quoted, line_end, left]
-      end
-
-      # Content column of the list item a comment's own line starts, when it starts one
-      #
-      # A marker starts an item of its own only where a list can start: outside an open list at an indent of at
-      # most three spaces (deeper is code or lazy text) and, unless the line above is blank or quoted and so
-      # leaves no paragraph open to interrupt, only for a bullet or an ordinal of 1, since any other ordinal
-      # cannot interrupt a paragraph. Such a line is paragraph text and holds no item of its own.
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param line_start [Integer] byte offset of the comment's line
-      # @param column [Integer] content column of the list item holding the line, 0 outside list items
-      # @param html_state [HtmlState] pass state, for {#lazy_quoted?}
-      # @return [Integer] the started item's content column, or `column` when the line starts no item
-      def own_item_column(lines, line_start, column, html_state)
-        lines.pos = line_start
-        lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
-        start = lines.pos
-        indent = lines.skip(INDENT_PATTERN)
-        return column unless lines.skip(LIST_ITEM_OPENING_PATTERN)
-
-        marker = lines[0]
-        marker_end = lines.pos
-        return column unless column.positive? || indent <= 3
-
-        free = column.positive? || blank_before?(lines.string, line_start) ||
-               quoted_above?(lines, line_start, html_state)
-        return column_width(lines.string, start, marker_end) if free
-        return column unless marker.match?(/\A(?:[-+*]|0{0,8}1[.)])/)
-
-        column_width(lines.string, start, marker_end)
-      end
-
-      # Largest indent of a blockquote marker line that ends a quoted comment's paragraph
-      #
-      # A marker left of the comment's own quote opens a block outside it, ending the paragraph; a marker at the
-      # comment's own indent continues its quote and only nests a block when indented into the comment's content.
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param line_start [Integer] byte offset of the comment's line
-      # @param column [Integer] content column of the list item holding the comment, 0 outside list items
-      # @return [Integer] the largest ending indent, -1 when the line starts quoted
-      def quoted_left(lines, line_start, column)
-        lines.pos = line_start
-        indent = lines.skip(INDENT_PATTERN)
-        lines.match?(/>/) ? indent - 1 : column - 1
-      end
-
-      # Check whether a blockquote holds a line that carries no blockquote marker of its own
-      #
-      # A paragraph continues lazily over unmarked lines, so the line sits in the blockquote of the quoted line
-      # above it unless a blank line, a paragraph-ending line or a list item line comes between them. The walk
-      # stops at the line of the previous comment, whose quote the scan already decided and left in `html_state`,
-      # so each line is read at most once per page however many lines are asked about.
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param line_start [Integer] byte offset of the line, not before the line of the previous call
-      # @param html_state [HtmlState] pass state, see {HtmlState#lazy_line} and {HtmlState#lazy_quoted}
-      # @return [Boolean] true when a blockquote holds the line
-      def lazy_quoted?(lines, line_start, html_state)
-        return false unless html_state.quoted_any
-
-        lines.pos = line_start
-        return false if lines.match?(UNQUOTED_LIST_ITEM_LINE_PATTERN)
-
-        text = lines.string
-        pos = line_start
-        while pos > html_state.lazy_line && pos.positive?
-          prev_start = pos < 2 ? 0 : (text.byterindex("\n", pos - 2) || -1) + 1
-          return html_state.lazy_quoted if prev_start <= html_state.lazy_line
-
-          lines.pos = prev_start
-          return false if lines.match?(BLANK_LINE_PATTERN) || lines.match?(PARAGRAPH_END_LINE_PATTERN) ||
-                          lines.match?(LIST_ITEM_LINE_PATTERN)
-          return true if lines.match?(QUOTED_LINE_PATTERN)
-
-          pos = prev_start
-        end
-        false
-      end
-
-      # Check whether the line before a line sits in a blockquote, so that no top-level paragraph is open
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param line_start [Integer] byte offset of the line
-      # @param html_state [HtmlState] pass state, for {#lazy_quoted?}
-      # @return [Boolean] true when the line before it is quoted or lazily quoted
-      def quoted_above?(lines, line_start, html_state)
-        return false if line_start.zero?
-
-        text = lines.string
-        prev_start = line_start < 2 ? 0 : (text.byterindex("\n", line_start - 2) || -1) + 1
-        lines.pos = prev_start
-        lines.match?(QUOTED_LINE_PATTERN) || lazy_quoted?(lines, prev_start, html_state)
-      end
-
-      # Check whether the line before a line is blank or there is no line before it
-      #
-      # @param text [String] markdown content
-      # @param line_start [Integer] byte offset of the line
-      # @return [Boolean] true when the line starts the content or the line before it holds only spaces
-      def blank_before?(text, line_start)
-        return true if line_start < 2
-
-        prev_start = line_start < 2 ? 0 : (text.byterindex("\n", line_start - 2) || -1) + 1
-        !text.match?(NON_BLANK_PATTERN, prev_start) ||
-          text.byteindex(NON_BLANK_PATTERN, prev_start) >= line_start - 1
-      end
-
-      # Check whether an HTML block is open at a line, advancing the pass state to that line
-      #
-      # Reads the lines from where the previous call stopped, so each line is read once per page however many
-      # lines are asked about; with no block open it skips to the next line that could open one. A type 7 block
-      # opens only after a blank line, as it cannot interrupt a paragraph.
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param line_start [Integer] byte offset of the line, not before the line of the previous call
-      # @param html_state [HtmlState] HTML block pass state, updated by this call
-      # @return [Boolean] true when an HTML block is open at the line
-      def html_open?(lines, line_start, html_state)
-        text = lines.string
-        while html_state.next_line < line_start
-          if html_state.open.nil?
-            found = text.byteindex(NEXT_HTML_LINE_PATTERN, html_state.next_line)
-            unless found
-              html_state.next_line = text.bytesize
-              break
-            end
-            html_state.next_line = found
-            break if found >= line_start
-
-            open_html_block(lines, html_state)
-            html_state.next_line = next_line_start(text, html_state.next_line) unless html_state.open
-            next
-          end
-          line_end = next_line_start(text, html_state.next_line)
-          html_state.open = nil if html_line_closes?(lines, html_state.open, html_state.next_line, line_end)
-          html_state.next_line = line_end
-        end
-        !html_state.open.nil?
-      end
-
-      # Open the HTML block the pass state's line starts, if it starts one
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param html_state [HtmlState] HTML block pass state, its line placed at a line holding a `<`
-      # @return [void]
-      def open_html_block(lines, html_state)
-        lines.pos = html_state.next_line
-        offset = lines.match?(LINE_HTML_LT_PATTERN)
-        return unless offset
-
-        type = html_block_type(lines, html_state.next_line + offset)
-        return unless type
-        return if type[0] == 7 && !blank_before?(lines.string, html_state.next_line)
-
-        html_state.open = type
-      end
-
-      # Classify the HTML block a `<` opens
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param at [Integer] byte offset of the `<`
-      # @return [Array, nil] the CommonMark HTML block type and what closes a line of it, nil when the `<` opens
-      #   no block
-      def html_block_type(lines, at)
-        text = lines.string
-        lines.pos = at
-        if lines.match?(/<#{HTML_TYPE1_PATTERN}/)
-          [1, %r{</#{text.byteslice(at + 1, 8)[/\A(?i:script|pre|textarea|style)/]}}i]
-        elsif text.byteslice(at, 4) == '<!--' then [2, '-->']
-        elsif text.byteslice(at, 9) == '<![CDATA[' then [5, ']]>']
-        elsif text.getbyte(at + 1) == '?'.ord then [3, '?>']
-        elsif text.match?(/!\p{Alpha}/, at + 1) then [4, '>']
-        elsif (lines.pos = at + 1) && lines.match?(HTML_TAG_BLOCK_START_PATTERN) then [6, nil]
-        elsif (lines.pos = at) && lines.match?(TYPE7_LINE_PATTERN) then [7, nil]
-        end
-      end
-
-      # Check whether a line closes an open HTML block
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param open [Array] the open block's type and line closer, see {HtmlState#open}
-      # @param line_start [Integer] byte offset of the line
-      # @param line_end [Integer] byte offset just after the line
-      # @return [Boolean] true when the line ends the block
-      def html_line_closes?(lines, open, line_start, line_end)
-        return blank_line?(lines, line_start) if open[1].nil?
-
-        line = lines.string.byteslice(line_start, line_end - line_start)
-        open[1].is_a?(Regexp) ? line.match?(open[1]) : line.include?(open[1])
-      end
-
-      # Check whether a line holds nothing but spaces and blockquote markers
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param line_start [Integer] byte offset of the line
-      # @return [Boolean] true when the line is blank
-      def blank_line?(lines, line_start)
-        lines.pos = line_start
-        lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
-        !lines.match?(NON_WHITESPACE_PATTERN)
-      end
-
-      # Byte offset of the line after a line
-      #
-      # @param text [String] markdown content
-      # @param line_start [Integer] byte offset of the line
-      # @return [Integer] offset of the next line, the content's size when the line is the last
-      def next_line_start(text, line_start)
-        (text.byteindex("\n", line_start) || (text.bytesize - 1)) + 1
-      end
-
-      # Check whether an HTML comment starts an HTML block rather than sitting inside a paragraph
-      #
-      # A comment indented four or more columns past the content column of its container (the list item holding
-      # its line, or the line start) is a paragraph continuation or indented code, as indented code cannot
-      # interrupt a paragraph. On the first line such a comment is indented code.
-      #
-      # @param lines [StringScanner] scanner over the content, placed at the start of the comment's line
-      # @param start [Integer] byte offset of the comment's `<!--`
-      # @param list_state [ListState] list item pass state, see {#container_column}
-      # @return [Boolean] true when only indentation and blockquote or list markers precede it on its line and it
-      #   is not indented four or more columns past its container's content column
-      def block_comment?(lines, start, list_state)
-        line_start = lines.pos
-        return false unless lines.match?(BLOCK_COMMENT_LINE_PATTERN) == start - line_start + 4
-
-        lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
-        indent = column_width(lines.string, lines.pos, start)
-        return true if indent < CONTINUATION_INDENT
-
-        indent - container_column(lines, line_start, list_state) < CONTINUATION_INDENT
-      end
-
-      # Content column of the list item that holds a line
-      #
-      # Reads the lines from where the previous call stopped, so each line is read once per page however many
-      # lines are asked about; with no list item open it skips to the next line that starts one. A list item holds
-      # the lines after it until a list marker or, after a blank line, a line starts left of the item's content
-      # column.
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param line_start [Integer] byte offset of the line, not before the line of the previous call
-      # @param list_state [ListState] list item pass state, updated by this call
-      # @return [Integer] content column of the innermost list item holding the line, or 0 outside lists
-      def container_column(lines, line_start, list_state)
-        text = lines.string
-        while list_state.next_line < line_start
-          break list_state.next_line = line_start unless next_list_line(text, line_start, list_state)
-
-          list_state.next_line = read_list_pass_line(lines, list_state)
-        end
-        return 0 if list_state.columns.empty?
-
-        lines.pos = line_start
-        depth = quote_depth(lines)
-        read_list_line(
-          lines, list_state, open: false, depth: depth,
-          closed: list_state.paragraph_closed || depth != list_state.quote_depth
-        )
-        list_state.columns.last || 0
-      end
-
-      # Advance the list pass over one line, closing the items it ends and opening the one it starts
-      #
-      # @param lines [StringScanner] scanner over the content
-      # @param list_state [ListState] list item pass state, its line placed at the line to read, updated here
-      # @return [Integer] byte offset of the line after the one read
-      def read_list_pass_line(lines, list_state)
-        text = lines.string
-        columns = list_state.columns
-        lines.pos = list_state.next_line
-        next_line = (text.byteindex("\n", list_state.next_line) || text.bytesize) + 1
-        depth = quote_depth(lines)
-        if lines.match?(BLANK_LINE_PATTERN)
-          list_state.paragraph_closed = true
-          return next_line
-        end
-
-        paragraph_end = lines.match?(PARAGRAPH_END_LINE_PATTERN)
-        list_state.paragraph_closed = true if paragraph_end || depth != list_state.quote_depth
-        if paragraph_end && lines.scan(CODE_BLOCK_INDEX_PATTERN)
-          column = code_column(list_state.code_blocks[lines[1].to_i])
-          columns.pop while columns.any? && columns.last > column
-        else
-          read_list_line(lines, list_state, depth: depth)
-        end
-        list_state.paragraph_closed = !paragraph_end.nil?
-        next_line
-      end
-
-      # Move the list state to the next line that can change it
-      #
-      # @param text [String] markdown content
-      # @param line_start [Integer] byte offset of the line asked about
-      # @param list_state [ListState] list item pass state, see {#container_column}
-      # @return [Boolean] false when no line before `line_start` can change the list state
-      def next_list_line(text, line_start, list_state)
-        return true if list_state.columns.any?
-
-        if list_state.next_item_line < list_state.next_line
-          list_state.next_item_line = next_list_item_line(text, list_state.next_line)
-        end
-        list_state.next_line = list_state.next_item_line
-        list_state.next_item_line < line_start
-      end
-
-      # Find the first line at or after an offset that starts a list item
-      #
-      # @param text [String] markdown content
-      # @param from [Integer] byte offset of a line
-      # @return [Integer] byte offset of that line, or the content's size when there is none
-      def next_list_item_line(text, from)
-        return 0 if from.zero? && text.match?(FIRST_LIST_ITEM_LINE_PATTERN)
-
-        (text.byteindex(NEXT_LIST_ITEM_LINE_PATTERN, from.zero? ? 0 : from - 1) || (text.bytesize - 1)) + 1
-      end
-
-      # Close the list items a line ends and open the one it starts
-      #
-      # An ordinal not starting with 1 opens an item only inside an open list or after a closed paragraph: it
-      # cannot interrupt a paragraph to start one.
-      #
-      # @param lines [StringScanner] scanner placed after the line's blockquote markers
-      # @param list_state [ListState] list item pass state, see {#container_column}
-      # @param open [Boolean] whether a list marker on the line opens an item
-      # @param closed [Boolean, nil] whether the paragraph before the line is closed, by default the state's
-      # @param depth [Integer] nesting depth of the line's blockquote markers, see {ListState#quote_depth}
-      # @return [void]
-      def read_list_line(lines, list_state, open: true, closed: nil, depth: 0)
-        content_start = lines.pos
-        lines.skip(INDENT_PATTERN)
-        indent = column_width(lines.string, content_start, lines.pos)
-        marker = open && lines.skip(LIST_ITEM_OPENING_PATTERN) ? lines[0] : nil
-        columns = list_state.columns
-        closed = list_state.paragraph_closed if closed.nil?
-        columns.pop while columns.any? && columns.last > indent && (marker || closed)
-        free = columns.any? || closed
-        return unless marker && (indent <= 3 || free) && (marker.match?(/\A(?:[-+*]|0{0,8}1[.)])/) || free)
-
-        columns << column_width(lines.string, content_start, lines.pos)
-        list_state.quote_depth = depth
-      end
-
-      # Skip a line's blockquote markers and report how deeply they nest
-      #
-      # @param lines [StringScanner] scanner placed at a line start
-      # @return [Integer] number of `>` markers the line starts with
-      def quote_depth(lines)
-        return 0 unless lines.skip(BLOCKQUOTE_MARKERS_PATTERN)
-
-        lines[0].count('>')
-      end
-
-      # Width of text at the start of a line, with tabs advancing to the next tab stop
-      #
-      # @param text [String] markdown content
-      # @param from [Integer] byte offset where the text starts
-      # @param to [Integer] byte offset where the text ends
-      # @return [Integer] number of columns the text spans
-      def column_width(text, from, to)
-        column = 0
-        while from < to
-          column += text.getbyte(from) == TAB_BYTE ? TAB_STOP - (column % TAB_STOP) : 1
-          from += 1
-        end
-        column
-      end
-
-      # Column of a code block's first line after its blockquote markers
-      #
-      # @param code [String] code block lines
-      # @return [Integer] column of the first non-blank character (a code block's first line has one), tabs to
-      #   the next tab stop
-      def code_column(code)
-        quote = code[BLOCKQUOTE_PREFIX_PATTERN].bytesize
-        column_width(code, quote, code.byteindex(NON_BLANK_PATTERN, quote))
       end
 
       # Replace fenced and indented code blocks
@@ -911,7 +855,8 @@ module LlmDocsBuilder
 
       # Check whether content after a line is still inside a list
       #
-      # A line that is not indented ends the list after a blank line, or right away when it is a heading or a fence.
+      # A line that is not indented ends the list after a blank line, or right away when it is a heading or a
+      # fence.
       #
       # @param line [String] markdown line
       # @param in_list [Boolean] whether the previous line was inside a list
