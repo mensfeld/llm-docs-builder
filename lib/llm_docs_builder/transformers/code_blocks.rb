@@ -93,6 +93,10 @@ module LlmDocsBuilder
       # paragraph before it, as in CommonMark's maybe-special check
       MAYBE_SPECIAL_BYTES = '#`~*+_=<>0123456789-'
 
+      # A line the fast skip of the block pass cannot pass: one that can start a block, is indented as code,
+      # is blank, or holds a code block placeholder; every other line only continues the paragraph before it
+      FAST_STOP_PATTERN = /^(?: {0,3}[>#<*_+=\d-]| {4}\S| *\t|\u0000| *(?=\r?\n))/
+
       # Byte of a blockquote marker
       QUOTE_BYTE = '>'.ord
 
@@ -360,6 +364,68 @@ module LlmDocsBuilder
         # The mark of a comment the cache of {CodeBlocks::CommentLimits} does not hold
         CACHE_MISS = Object.new.freeze
 
+        # Decide what the comment at a byte offset becomes, the scanner left past it
+        #
+        # @param scanner [StringScanner] scan of the content, placed past the comment's `<!--`
+        # @param start [Integer] byte offset of the comment's `<!--`
+        # @return [String, nil, Symbol] '' when the comment is removed, nil when it stays as text,
+        #   :exhausted when no `-->` remains after it, so no later comment can close either
+        def comment_step(scanner, start)
+          @next_end = @text.byteindex(COMMENT_END_PATTERN, start + 4) if @next_end < start + 4
+          track_comment_line(start)
+          if @next_end && start >= @plain_until && comment_closes(start, @next_end)
+            scanner.pos = @next_end + 3
+            return ''
+          end
+
+          limit = comment_limit(start)
+          return nil if limit && start < @plain_until
+          return :exhausted if @next_end.nil?
+
+          if limit.nil? || @next_end + 3 <= limit
+            scanner.pos = @next_end + 3
+            ''
+          else
+            @plain_until = limit
+            scanner.pos = start + 4
+            nil
+          end
+        end
+
+        # Whether a comment closes at its first `-->` without the block pass deciding it
+        #
+        # It does when the `-->` is on the comment's own line, or when no line between can end the
+        # comment's block: the comment starts its line at column 0, which makes it an HTML block
+        # comment running to its `-->`, or its line only continues a paragraph and so do all lines
+        # up to the `-->`. A `>` before the `-->` could close an open HTML block and a line that can
+        # open a block could end the paragraph, so those go the slow way.
+        #
+        # @param start [Integer] byte offset of the comment's `<!--`
+        # @param next_end [Integer] byte offset of the first `-->` after the comment
+        # @return [Boolean] true when the comment surely closes there
+        def comment_closes(start, next_end)
+          return true if next_end < @scan_line_end
+          return false if start > @scan_line_start &&
+                          @text.byteindex(FAST_STOP_PATTERN, @scan_line_start) == @scan_line_start
+
+          closer = @text.byteindex('>', @scan_line_end)
+          return false if closer && closer < next_end
+
+          stop = @text.byteindex(FAST_STOP_PATTERN, @scan_line_end)
+          stop.nil? || next_end < stop
+        end
+
+        # Remember the line of the comment at a byte offset, found once per line
+        #
+        # @param start [Integer] byte offset of the comment's `<!--`
+        # @return [void]
+        def track_comment_line(start)
+          return if start <= @scan_line_end
+
+          @scan_line_start = (@text.byterindex("\n", start) || -1) + 1
+          @scan_line_end = @text.byteindex("\n", start) || @text.bytesize
+        end
+
         # The byte offset the `-->` of the comment at a byte offset must precede
         #
         # @param offset [Integer] byte offset of the comment's `<!--`
@@ -370,6 +436,7 @@ module LlmDocsBuilder
           return cached unless cached.equal?(CACHE_MISS)
 
           target = (@text.byterindex("\n", offset) || -1) + 1
+          fast_forward(target) if @containers.empty? && @html.nil?
           read_line while @pos <= target
           content_off = @content_off
           indent = @line_indent
@@ -423,6 +490,9 @@ module LlmDocsBuilder
           leaf = @leaf_id
           limit = @leaf_end
           while leaf && @pos < @text.bytesize
+            fast_run_to_stop if @paragraph && @containers.empty? && @html.nil?
+            break if @pos >= @text.bytesize
+
             read_line
             break if @leaf_id != leaf
 
@@ -431,6 +501,62 @@ module LlmDocsBuilder
           limit = @text.bytesize if leaf && @leaf_id == leaf
           limit = @leaf_closed_at if leaf && @leaf_id != leaf
           head && offset > content_off ? line_end : limit
+        end
+
+        # Skip lines that only continue the paragraph, without reading them, up to the comment's line
+        #
+        # Only valid with no container and no HTML block open; a line that can open a block or end the
+        # paragraph ends the skip and is read normally.
+        #
+        # @param target [Integer] byte offset of the comment's line
+        # @return [void]
+        def fast_forward(target)
+          while @pos < target
+            stop = @text.byteindex(FAST_STOP_PATTERN, @pos)
+            stop = target if stop.nil? || stop > target
+            apply_boring_run(stop) if stop > @pos
+            break if stop >= target
+
+            read_line
+            break if @containers.any? || @html
+          end
+        end
+
+        # Place a run of lines that only continue the paragraph into the paragraph
+        #
+        # @param stop [Integer] byte offset of the line after the run
+        # @return [void]
+        def apply_boring_run(stop)
+          last_end = end_before(stop)
+          unless @paragraph
+            @paragraph = true
+            open_leaf(@pos)
+          end
+          join_leaf(last_end)
+          @pos = stop
+        end
+
+        # Skip the lines up to the next one that can end the paragraph or open a block, without reading them
+        #
+        # Only valid with an open paragraph and no container and no HTML block open; the stop line itself
+        # is left to be read normally, as it may only continue the paragraph after all.
+        #
+        # @return [void]
+        def fast_run_to_stop
+          stop = @text.byteindex(FAST_STOP_PATTERN, @pos)
+          apply_boring_run(stop.nil? ? @text.bytesize : stop) if stop.nil? || stop > @pos
+        end
+
+        # The content end of the line that ends just before a line start, or of the content's last line
+        #
+        # @param stop [Integer] byte offset of the line after that line, or of the content's end
+        # @return [Integer] the content end
+        def end_before(stop)
+          return stop if stop >= @text.bytesize && @text.getbyte(stop - 1) != LINE_FEED_BYTE
+
+          limit = stop - 1
+          limit -= 1 if limit.positive? && @text.getbyte(limit - 1) == CARRIAGE_BYTE
+          limit
         end
       end
 
@@ -471,6 +597,10 @@ module LlmDocsBuilder
           @line_indent = 0
           @head_comment = false
           @cache = nil
+          @next_end = -1
+          @plain_until = 0
+          @scan_line_start = 0
+          @scan_line_end = -1
           reset_line
         end
 
@@ -729,7 +859,7 @@ module LlmDocsBuilder
         :HTML_TYPE1_CLOSER_PATTERN, :TYPE7_ATTR_PATTERN, :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN,
         :SETEXT_UNDERLINE_PATTERN, :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE, :SPACE_BYTE, :LINE_FEED_BYTE,
         :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE, :QUESTION_BYTE, :HASH_BYTE, :TAB_BYTE, :CONTINUATION_INDENT,
-        :TAB_STOP, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
+        :TAB_STOP, :FAST_STOP_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
 
       private
 
@@ -784,8 +914,6 @@ module LlmDocsBuilder
         out = +''
         copied = 0
         start_pattern = COMMENT_OR_BACKTICK_PATTERN
-        plain_until = 0
-        next_end = -1
 
         while scanner.skip_until(start_pattern)
           start = scanner.pos - scanner.matched_size
@@ -795,20 +923,9 @@ module LlmDocsBuilder
             replacement = inline_code_replacement(text, scanner, start, &)
             next scanner.pos += 1 if replacement.nil?
           else
-            limit = state.comment_limit(start)
-            next if limit && start < plain_until
-
-            next_end = text.byteindex(COMMENT_END_PATTERN, start + 4) if next_end < start + 4
-            next start_pattern = BACKTICK_PATTERN if next_end.nil?
-
-            if limit.nil? || next_end + 3 <= limit
-              scanner.pos = next_end + 3
-              replacement = ''
-            else
-              plain_until = limit
-              scanner.pos = start + 4
-              next
-            end
+            replacement = state.comment_step(scanner, start)
+            next if replacement.nil?
+            next start_pattern = BACKTICK_PATTERN if replacement == :exhausted
           end
 
           out << text.byteslice(copied, start - copied) << replacement
