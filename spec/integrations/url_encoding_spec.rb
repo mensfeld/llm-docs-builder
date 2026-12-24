@@ -24,7 +24,7 @@ RSpec.describe 'content encoding over --url' do
   end
 
   # Serve one fixed response on a loopback port, to any number of requests, and return its URL
-  def serve(content_type, body)
+  def serve(content_type, body, status: '200 OK')
     server = TCPServer.new('127.0.0.1', 0)
     thread = Thread.new do
       loop do
@@ -34,14 +34,10 @@ RSpec.describe 'content encoding over --url' do
             line = client.gets
             break if line.nil? || line.strip.empty?
           end
-          client.print(
-            "HTTP/1.1 200 OK\r\n",
-            "Content-Type: #{content_type}\r\n",
-            "Content-Length: #{body.bytesize}\r\n",
-            "Connection: close\r\n",
-            "\r\n",
-            body
-          )
+          headers = ["HTTP/1.1 #{status}\r\n"]
+          headers << "Content-Type: #{content_type}\r\n" if content_type
+          headers << "Content-Length: #{body.bytesize}\r\n" if body
+          client.print(*headers, "Connection: close\r\n", "\r\n", body.to_s)
         ensure
           client.close
         end
@@ -294,6 +290,84 @@ RSpec.describe 'content encoding over --url' do
       expect(stderr).not_to include('Unexpected error')
     end
 
+    it 'converts .html URLs in an HTML page whose empty header charset leaves the meta tag to declare it' do
+      url = serve(
+        'text/html; charset=',
+        "<html><head><meta charset=\"iso-8859-1\"></head><body><p>Caf\xe9 " \
+        '<a href="https://e.com/a.html">a</a></p></body></html>'.dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md', 'Café')
+    end
+
+    it 'converts .html URLs in an HTML page whose internal header charset leaves the meta tag to declare it' do
+      url = serve(
+        'text/html; charset=internal',
+        "<html><head><meta charset=\"iso-8859-1\"></head><body><p>Caf\xe9 " \
+        '<a href="https://e.com/a.html">a</a></p></body></html>'.dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md', 'Café')
+    end
+
+    it 'converts .html URLs in an HTML page whose valueless header charset leaves the meta tag to declare it' do
+      url = serve(
+        'text/html; charset',
+        "<html><head><meta charset=\"iso-8859-1\"></head><body><p>Caf\xe9 " \
+        '<a href="https://e.com/a.html">a</a></p></body></html>'.dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md', 'Café')
+    end
+
+    it 'fails with a clear error naming the internal header charset when no meta tag declares one' do
+      url = serve(
+        'text/html; charset=internal',
+        "<html><head><p>Caf\xe9 <a href=\"https://e.com/a.html\">a</a></p></html>".dup
+          .force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include(
+        "Content from #{url} is not valid UTF-8 and declares an unsupported charset internal"
+      )
+      expect(stderr).not_to include('Unexpected error')
+    end
+
+    it 'fails with a clear error when the charset parameter has no value and no meta tag declares one' do
+      url = serve(
+        'text/markdown; charset',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("Content from #{url} is not valid UTF-8 and declares an empty charset")
+      expect(stderr).not_to include('Unexpected error')
+    end
+
+    it 'fails with a clear error when the response has no body' do
+      url = serve(nil, nil, status: '204 No Content')
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("Response from #{url} has no body")
+      expect(stderr).not_to include('Unexpected error')
+    end
+
     it 'converts .html URLs in content served with an unknown charset when the body is valid UTF-8' do
       url = serve(
         'text/markdown; charset=bogus-charset',
@@ -389,6 +463,30 @@ RSpec.describe 'content encoding over --url' do
       expect(status.exitstatus).to eq(0)
       # 100 characters, not the 108 raw bytes a BINARY body would count
       expect(stdout).to include('(~25 tokens)')
+    end
+
+    it 'estimates tokens from the decoded text for an HTML page whose empty header charset defers to the meta tag' do
+      url = serve(
+        'text/html; charset=',
+        '<html><head><meta charset="utf-8"></head><body><p>Żółw gęsty jąka źdźbło na fuksji</p></body></html>'
+          .dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('compare', '--url', url)
+
+      expect(status.exitstatus).to eq(0)
+      # 100 characters, not the 108 raw bytes a BINARY body would count
+      expect(stdout).to include('(~25 tokens)')
+    end
+
+    it 'fails with a clear error when the response has no body' do
+      url = serve(nil, nil, status: '204 No Content')
+
+      _stdout, stderr, status = run_cli('compare', '--url', url)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("Response from #{url} has no body")
+      expect(stderr).not_to include('Unexpected error')
     end
   end
 end

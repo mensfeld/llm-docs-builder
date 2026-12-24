@@ -36,8 +36,9 @@ module LlmDocsBuilder
     # @param redirect_count [Integer] current redirect depth (internal use)
     # @return [String] response body, tagged with the charset the response declares, or for HTML
     #   its meta tags declare, when it is known
-    # @raise [Errors::GenerationError] on invalid URLs, network failures or redirect loops;
-    #   with validate_encoding, also on a body that cannot be decoded with its declared charset
+    # @raise [Errors::GenerationError] on invalid URLs, network failures, redirect loops or a
+    #   success response without a body; with validate_encoding, also on a body that cannot be
+    #   decoded with its declared charset
     def fetch(url_string, redirect_count = 0)
       if redirect_count >= MAX_REDIRECTS
         raise(
@@ -182,26 +183,39 @@ module LlmDocsBuilder
     #
     # @param response [Net::HTTPSuccess] successful response
     # @param url_string [String] URL the body was fetched from
-    # @return [String, nil] body, tagged with the declared encoding when its name is known
+    # @return [String] body, tagged with the declared encoding when its name is known
+    # @raise [Errors::GenerationError] when the response has no body
     # @raise [Errors::GenerationError] when validate_encoding is set and the body cannot be
     #   decoded with its declared charset, or is not valid UTF-8 and no usable charset is declared
     def body_with_declared_encoding(response, url_string)
       body = response.body
+      if body.nil?
+        raise(
+          Errors::GenerationError,
+          "Response from #{url_string} has no body"
+        )
+      end
+
       charset = declared_charset(response)
-      charset ||= meta_charset(response, body)
+      encoding = charset ? usable_encoding(charset) : nil
 
-      if charset
-        encoding = usable_encoding(charset)
-        if encoding
-          body.force_encoding(encoding)
-          return body unless @validate_encoding
-          return body if decodable?(body)
+      unless encoding
+        meta = meta_charset(response, body)
+        meta_encoding = meta ? usable_encoding(meta) : nil
+        # the header charset names the cause when both are declared and neither is usable
+        charset = meta if meta_encoding || charset.nil?
+        encoding = meta_encoding
+      end
 
-          raise(
-            Errors::GenerationError,
-            "Content from #{url_string} is not valid #{charset}"
-          )
-        end
+      if encoding
+        body.force_encoding(encoding)
+        return body unless @validate_encoding
+        return body if decodable?(body)
+
+        raise(
+          Errors::GenerationError,
+          "Content from #{url_string} is not valid #{charset}"
+        )
       end
 
       return body unless @validate_encoding
@@ -211,12 +225,19 @@ module LlmDocsBuilder
     end
 
     # Read the charset the Content-Type header declares; RFC 9110 parameter names are
-    # case-insensitive and Net::HTTPHeader#type_params keeps their case
+    # case-insensitive and a parameter without "=" declares an empty charset
     #
     # @param response [Net::HTTPSuccess] successful response
     # @return [String, nil] declared charset name, nil when the header declares none
     def declared_charset(response)
-      charset = response.type_params.find { |name, _| name.casecmp?('charset') }&.last
+      # Net::HTTP's own type_params raises NoMethodError for a parameter without "=", so the
+      # header is split here
+      params = response['content-type'].to_s.split(';')
+      params.shift
+      charset = params.map { |param| param.partition('=') }
+                      .find { |name, _, _| name.strip.casecmp?('charset') }
+                      &.last
+                      &.strip
       # RFC 9110 allows a quoted-string parameter value and Net::HTTP keeps its quotes
       return charset unless charset&.start_with?('"') && charset.end_with?('"') && charset.length > 1
 
@@ -283,9 +304,12 @@ module LlmDocsBuilder
     # convert it (dummy encodings like UTF-7 and converter-less ones like Windows-1258 cannot decode content)
     #
     # @param charset [String] charset name declared by the response or its meta tags
-    # @return [Encoding, nil] the encoding, nil when the name is unknown, dummy or unconvertible
+    # @return [Encoding, nil] the encoding, nil when the name is unknown, names no encoding
+    #   (`internal`), is dummy or has no UTF-8 converter
     def usable_encoding(charset)
       encoding = Encoding.find(charset)
+      # Encoding.find returns nil for the special name "internal"
+      return nil unless encoding
       return nil if encoding.dummy?
       return encoding if encoding == Encoding::UTF_8 # the decode target, needs no converter
 
