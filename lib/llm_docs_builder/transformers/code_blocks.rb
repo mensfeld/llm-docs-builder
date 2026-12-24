@@ -406,6 +406,7 @@ module LlmDocsBuilder
           end
 
           scanner.pos = @removed_until = @next_end + 3
+          @first_tag = @text.byteindex('<', @removed_until) if start == @first_tag
           ''
         end
 
@@ -413,27 +414,40 @@ module LlmDocsBuilder
 
         # Whether a comment closes at its first `-->` without the block pass deciding it
         #
-        # It does when the `-->` is on the comment's own line, when the comment starts its line at column 0,
-        # or when it is in a plain paragraph that no line before the `-->` can end.
+        # It does when the `-->` is on the comment's own line, when only up to three spaces precede the comment
+        # on its line, or when it is in a paragraph that no line before the `-->` can end.
         #
         # @param start [Integer] byte offset of the comment's `<!--`
         # @return [Boolean] true when the comment surely closes there
         def comment_closes?(start)
-          return true if @next_end < @scan_line_end || start == @scan_line_start
+          return true if @next_end < @scan_line_end
+          return true if start - @scan_line_start < CONTINUATION_INDENT &&
+                         @text.byteindex(/[^ ]/, @scan_line_start) == start
 
           enter_chunk if @scan_line_start >= @chunk_end
-          return false unless @plain_chunk
+          return false unless @scan_line_start < @chunk_stop || paragraph_line?
 
           stop = next_stop(@scan_line_end)
           stop.nil? || @next_end <= stop
         end
 
-        # Decide whether the comment's line is in a plain paragraph, for all lines up to `@chunk_end`, and restart
-        # the block pass after the empty line before it when nothing is open there
+        # Check whether the comment's line continues or starts a paragraph in the chunk {#enter_chunk} found
+        #
+        # It does when the line cannot start a block and no `<` before it can have opened an HTML block. The
+        # `<` of a removed comment opens none past the line that comment ends on.
+        #
+        # @return [Boolean] true when it does
+        def paragraph_line?
+          @scan_line_start.between?(@removed_until, @first_tag) &&
+            next_stop(@scan_line_start) != @scan_line_start
+        end
+
+        # Find the chunk between two empty lines that holds the comment's line, and restart the block pass at its
+        # start when nothing is open there
         #
         # An unindented line after an empty one leaves every container, paragraph and HTML block but the ones
-        # {CodeBlocks::RAW_HTML_OPENER_PATTERN} opens or a comment that runs across the empty line. Up to the
-        # first line that can start a block, the lines from there are one paragraph.
+        # {CodeBlocks::RAW_HTML_OPENER_PATTERN} opens or a comment that runs across the empty line. Up to
+        # `@chunk_stop`, the first line that can start a block, the lines from there are one paragraph.
         #
         # @return [void]
         def enter_chunk
@@ -443,9 +457,9 @@ module LlmDocsBuilder
                   ![SPACE_BYTE, TAB_BYTE, PLACEHOLDER_BYTE].include?(@text.getbyte(chunk_start))
           restart_at(chunk_start) if clean && chunk_start > @pos
 
-          stop = clean ? next_stop(chunk_start) || @text.bytesize : 0
-          @plain_chunk = @scan_line_start < stop
-          @chunk_end = @plain_chunk ? stop : @text.byteindex(@blank_line, @scan_line_start) || @text.bytesize
+          @first_tag = clean ? @text.byteindex('<', chunk_start) : -1
+          @chunk_stop = clean ? next_stop(chunk_start) || @text.bytesize : 0
+          @chunk_end = @text.byteindex(@blank_line, @scan_line_start) || @text.bytesize
         end
 
         # Whether an HTML block that empty lines do not end may still be open at a line start
@@ -650,7 +664,8 @@ module LlmDocsBuilder
           @plain_until = 0
           @removed_until = 0
           @chunk_end = 0
-          @plain_chunk = false
+          @chunk_stop = 0
+          @first_tag = -1
           @raw_html_start = nil
           @raw_html_ends = {}
           line_end = text.byteindex("\n") || 0
