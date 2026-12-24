@@ -81,6 +81,9 @@ module LlmDocsBuilder
       # Thematic break line: three or more of one of `*`, `_` or `-`, spaces or tabs between them, to the line end
       THEMATIC_BREAK_PATTERN = /(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})(?=\r?\n|\z)/
 
+      # Run of one thematic break character, spaces or tabs between, that may not reach the line end
+      THEMATIC_BREAK_RUN_PATTERN = /(?:\*[ \t]*)++|(?:_[ \t]*)++|(?:-[ \t]*)++/
+
       # Setext heading underline: a run of `=` or of `-` to the line end
       SETEXT_UNDERLINE_PATTERN = /(?:=+|-+)[ \t]*(?=\r?\n|\z)/
 
@@ -640,6 +643,7 @@ module LlmDocsBuilder
           @line_start = 0
           @content_end = 0
           @limit = 0
+          @break_run_end = 0
           @leaf_column = 0
           @next_end = -1
           @plain_until = 0
@@ -782,7 +786,7 @@ module LlmDocsBuilder
             @leaf_started = true
             return :leaf
           end
-          if @scanner.check(THEMATIC_BREAK_PATTERN)
+          if thematic_break?
             drop_missed
             close_paragraph
             open_leaf
@@ -791,6 +795,19 @@ module LlmDocsBuilder
             return :leaf
           end
           try_list_item
+        end
+
+        # Check whether the rest of the line is a thematic break
+        #
+        # A run that is no break has none in it either, so a line of nested list markers reads it once.
+        #
+        # @return [Boolean] true when it is
+        def thematic_break?
+          return false if @off < @break_run_end
+          return true if @scanner.match?(THEMATIC_BREAK_PATTERN)
+
+          @break_run_end = @off + @scanner.match?(THEMATIC_BREAK_RUN_PATTERN).to_i
+          false
         end
 
         # Open a list item at the current position, if the line starts one
@@ -882,11 +899,11 @@ module LlmDocsBuilder
         :CODE_BLOCK_LINE_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN, :INLINE_CODE_PATTERN,
         :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :HTML_BLOCK_TAGS,
         :HTML_TAG_BLOCK_START_PATTERN, :HTML_TYPE1_PATTERN, :HTML_TYPE1_CLOSER_PATTERN, :TYPE7_ATTR_PATTERN,
-        :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN, :SETEXT_UNDERLINE_PATTERN, :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE,
-        :SPACE_BYTE, :LINE_FEED_BYTE, :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE, :QUESTION_BYTE, :BRACKET_BYTE, :HASH_BYTE,
-        :TAB_BYTE, :PLACEHOLDER_BYTE, :CONTINUATION_INDENT, :TAB_STOP, :FAST_STOP_BODY_PATTERN, :BLANK_LINE_PATTERN,
-        :CRLF_FIRST_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN, :FAST_STOP_LINE_PATTERN, :HtmlBlocks,
-        :LineMatching, :CommentLimits, :BlockState
+        :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN, :THEMATIC_BREAK_RUN_PATTERN, :SETEXT_UNDERLINE_PATTERN,
+        :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE, :SPACE_BYTE, :LINE_FEED_BYTE, :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE,
+        :QUESTION_BYTE, :BRACKET_BYTE, :HASH_BYTE, :TAB_BYTE, :PLACEHOLDER_BYTE, :CONTINUATION_INDENT, :TAB_STOP,
+        :FAST_STOP_BODY_PATTERN, :BLANK_LINE_PATTERN, :CRLF_FIRST_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN,
+        :FAST_STOP_PATTERN, :FAST_STOP_LINE_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
 
       private
 

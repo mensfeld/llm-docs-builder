@@ -594,6 +594,19 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(times[1] / times[0]).to be < 5
       end
 
+      it 'scans a line of nested list markers after an unclosed quoted comment in linear time' do
+        times = [4000, 16_000].map do |count|
+          content = "> x <!-- a\n#{'* ' * count}x\nb --> c\n"
+          Array.new(3) do
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            transformer.transform(content, remove_comments: true)
+            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+          end.min
+        end
+
+        expect(times[1] / times[0]).to be < 8
+      end
+
       it 'scans many comments on one line in linear time' do
         line = "#{'x <!-- c --> ' * 256_000}<!-- open\n"
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
