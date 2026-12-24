@@ -412,11 +412,11 @@ module LlmDocsBuilder
           return false if start > @scan_line_start &&
                           next_stop(@scan_line_start) == @scan_line_start
 
-          closer = @text.byteindex('>', @scan_line_end)
-          return false if closer && closer < next_end
-
           stop = next_stop(@scan_line_end)
-          stop.nil? || next_end <= stop
+          return false if stop && next_end > stop
+
+          closer = @text.byteindex('>', @scan_line_end)
+          closer.nil? || closer >= next_end
         end
 
         # The first line at or after a byte offset that {CodeBlocks::FAST_STOP_PATTERN} matches, cached
