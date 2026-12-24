@@ -238,6 +238,36 @@ RSpec.describe 'content encoding over --url' do
       expect(stderr).not_to include('Unexpected error')
     end
 
+    it 'fails with a clear error naming the dummy charset declared with an uppercase parameter name' do
+      url = serve(
+        'text/markdown; CHARSET=utf-7',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include(
+        "Content from #{url} is not valid UTF-8 and declares an unsupported charset utf-7"
+      )
+      expect(stderr).not_to include('Unexpected error')
+    end
+
+    it 'fails with a clear error naming the unconvertible charset declared with an uppercase parameter name' do
+      url = serve(
+        'text/markdown; CHARSET=windows-1258',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include(
+        "Content from #{url} is not valid UTF-8 and declares an unsupported charset windows-1258"
+      )
+      expect(stderr).not_to include('Unexpected error')
+    end
+
     it 'fails with a clear error when the declared charset is empty' do
       url = serve(
         'text/markdown; charset=',

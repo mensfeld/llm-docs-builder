@@ -472,7 +472,7 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       )
     end
 
-    it 'keeps the body BINARY when the header charset is unusable even if a meta tag declares one' do
+    it 'raises a clear error for the unusable header charset even if a meta tag declares one' do
       http = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http)
       allow(http).to receive(:use_ssl=)
@@ -486,9 +486,13 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:request).and_return(response)
 
       fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
-      result = fetcher.fetch('https://example.com/page.html')
 
-      expect(result.encoding).to eq(Encoding::BINARY)
+      expect do
+        fetcher.fetch('https://example.com/page.html')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.html is not valid UTF-8 and declares an unsupported charset utf-7'
+      )
     end
 
     it 'prefers the header charset over one declared in an HTML meta tag' do
@@ -1208,7 +1212,7 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       )
     end
 
-    it 'keeps the body BINARY when the declared charset is a dummy encoding' do
+    it 'raises a clear error when the declared charset is a dummy encoding' do
       http = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http)
       allow(http).to receive(:use_ssl=)
@@ -1222,12 +1226,16 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:request).and_return(response)
 
       fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
-      result = fetcher.fetch('https://example.com/page.md')
 
-      expect(result.encoding).to eq(Encoding::BINARY)
+      expect do
+        fetcher.fetch('https://example.com/page.md')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.md is not valid UTF-8 and declares an unsupported charset utf-7'
+      )
     end
 
-    it 'keeps the body BINARY when the declared dummy charset has a UTF-8 converter' do
+    it 'raises a clear error when the declared dummy charset has a UTF-8 converter' do
       http = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http)
       allow(http).to receive(:use_ssl=)
@@ -1242,12 +1250,16 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:request).and_return(response)
 
       fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
-      result = fetcher.fetch('https://example.com/page.md')
 
-      expect(result.encoding).to eq(Encoding::BINARY)
+      expect do
+        fetcher.fetch('https://example.com/page.md')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.md is not valid UTF-8 and declares an unsupported charset utf-16'
+      )
     end
 
-    it 'keeps the body BINARY when Ruby has no UTF-8 converter for the declared charset' do
+    it 'raises a clear error when Ruby has no UTF-8 converter for the declared charset' do
       http = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http)
       allow(http).to receive(:use_ssl=)
@@ -1262,9 +1274,61 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:request).and_return(response)
 
       fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
-      result = fetcher.fetch('https://example.com/page.md')
 
-      expect(result.encoding).to eq(Encoding::BINARY)
+      expect do
+        fetcher.fetch('https://example.com/page.md')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.md is not valid UTF-8 and declares an unsupported charset ' \
+        'windows-1258'
+      )
+    end
+
+    it 'raises a clear error naming the dummy charset declared with an uppercase parameter name' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      body = "Caf\xe9".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; CHARSET=utf-7')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.md')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.md is not valid UTF-8 and declares an unsupported charset utf-7'
+      )
+    end
+
+    it 'raises a clear error naming the lone-quote charset value' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      # stripping the only quote would leave an empty name: the length guard keeps the quote visible
+      body = "Caf\xe9".dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/markdown; charset="')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+
+      expect do
+        fetcher.fetch('https://example.com/page.md')
+      end.to raise_error(
+        LlmDocsBuilder::Errors::GenerationError,
+        'Content from https://example.com/page.md is not valid UTF-8 and declares an unsupported charset "'
+      )
     end
 
     it 'does not validate the body when validate_encoding is off' do

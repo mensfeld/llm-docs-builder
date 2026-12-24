@@ -188,7 +188,6 @@ module LlmDocsBuilder
     def body_with_declared_encoding(response, url_string)
       body = response.body
       charset = declared_charset(response)
-      declared_in_header = !charset.nil?
       charset ||= meta_charset(response, body)
 
       if charset
@@ -203,14 +202,11 @@ module LlmDocsBuilder
             "Content from #{url_string} is not valid #{charset}"
           )
         end
-
-        # a known name Ruby cannot decode with (dummy or without a UTF-8 converter) keeps the body
-        # BINARY; an empty or unknown name falls through to the UTF-8 check, which names the cause
-        return body if declared_in_header && known_encoding?(charset)
       end
 
       return body unless @validate_encoding
 
+      # an empty or unusable charset falls through to the UTF-8 check, which names the cause
       validate_untagged_body(body, charset, url_string)
     end
 
@@ -299,17 +295,6 @@ module LlmDocsBuilder
       # Encoding.find raises ArgumentError for names Ruby does not know, Converter.new for
       # names it knows but has no UTF-8 converter for
       nil
-    end
-
-    # Whether Ruby knows this charset name at all; Encoding.find raises for names it does not
-    #
-    # @param charset [String] charset name
-    # @return [Boolean] true when the name resolves to an encoding
-    def known_encoding?(charset)
-      Encoding.find(charset)
-      true
-    rescue ArgumentError
-      false
     end
 
     # Whether the tagged body can be decoded to UTF-8, as the pipeline does; valid_encoding? accepts bytes
