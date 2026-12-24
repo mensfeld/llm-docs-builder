@@ -445,17 +445,17 @@ module LlmDocsBuilder
         # Find the chunk between two empty lines that holds the comment's line, and restart the block pass at its
         # start when nothing is open there
         #
-        # An unindented line after an empty one leaves every container, paragraph and HTML block but the ones
-        # {CodeBlocks::RAW_HTML_OPENER_PATTERN} opens or a comment that runs across the empty line. Up to
+        # An empty line ends every paragraph and HTML block but the ones {CodeBlocks::RAW_HTML_OPENER_PATTERN}
+        # opens or a comment that runs across it; an unindented line after it also leaves every container. Up to
         # `@chunk_stop`, the first line that can start a block, the lines from there are one paragraph.
         #
         # @return [void]
         def enter_chunk
           blank = @text.byterindex(@blank_line, @scan_line_start - 1) if @scan_line_start.positive?
           chunk_start = blank ? @text.byteindex("\n", blank + 1) + 1 : 0
-          clean = chunk_start >= @removed_until && !raw_html_open?(chunk_start) &&
-                  ![SPACE_BYTE, TAB_BYTE, PLACEHOLDER_BYTE].include?(@text.getbyte(chunk_start))
-          restart_at(chunk_start) if clean && chunk_start > @pos
+          clean = chunk_start >= @removed_until && !raw_html_open?(chunk_start)
+          indented = [SPACE_BYTE, TAB_BYTE, PLACEHOLDER_BYTE].include?(@text.getbyte(chunk_start))
+          restart_at(chunk_start) if clean && !indented && chunk_start > @pos
 
           @first_tag = clean ? @text.byteindex('<', chunk_start) : -1
           @chunk_stop = clean ? next_stop(chunk_start) || @text.bytesize : 0

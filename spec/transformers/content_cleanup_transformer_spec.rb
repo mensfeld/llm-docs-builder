@@ -1122,6 +1122,12 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("- <div>\n  x \n  y <!-- c\nW1 --> d\n")
       end
 
+      it 'keeps an unclosed comment on the last line of a comment block that ends a paragraph as text' do
+        result = transformer.transform("p <!-- q\nr -->\n<!-- z\nx --> <!-- a\nW1 --> c\n", remove_comments: true)
+
+        expect(result).to eq("p \n <!-- a\nW1 --> c\n")
+      end
+
       it 'keeps an unclosed inline comment after a literal code placeholder as text' do
         content = "x <!-- a\n\u00005b\u0000\nb --> c\n"
 
