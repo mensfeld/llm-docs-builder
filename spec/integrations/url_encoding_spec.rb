@@ -126,6 +126,43 @@ RSpec.describe 'content encoding over --url' do
       expect(stdout).to include('https://e.com/a.md', 'Café')
     end
 
+    it 'converts .html URLs in content served with an uppercase charset parameter name' do
+      url = serve(
+        'text/markdown; CHARSET=iso-8859-1',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md', 'Café')
+    end
+
+    it 'converts .html URLs in content served with a mixed-case quoted charset parameter name' do
+      url = serve(
+        'text/markdown; Charset="iso-8859-1"',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md', 'Café')
+    end
+
+    it 'decodes content that is valid UTF-8 as the charset its uppercase parameter name declares' do
+      url = serve(
+        'text/markdown; CHARSET=iso-8859-1',
+        "# Page\n\nCafé https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      # the bytes are UTF-8 for "Café" but declared Latin-1, so they decode as "CafÃ©"
+      expect(stdout).to include('CafÃ©')
+    end
+
     it 'fails with a clear error naming the unquoted charset when a quoted charset cannot decode the body' do
       url = serve(
         'text/markdown; charset="utf-8"',
@@ -185,6 +222,89 @@ RSpec.describe 'content encoding over --url' do
       expect(stderr).to include("Content from #{url} is not valid UTF-8 and declares an unsupported charset utf-7")
       expect(stderr).not_to include('Unexpected error')
     end
+
+    it 'fails with a clear error naming the unknown declared charset' do
+      url = serve(
+        'text/markdown; charset=bogus-charset',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include(
+        "Content from #{url} is not valid UTF-8 and declares an unsupported charset bogus-charset"
+      )
+      expect(stderr).not_to include('Unexpected error')
+    end
+
+    it 'fails with a clear error naming the dummy charset declared with an uppercase parameter name' do
+      url = serve(
+        'text/markdown; CHARSET=utf-7',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include(
+        "Content from #{url} is not valid UTF-8 and declares an unsupported charset utf-7"
+      )
+      expect(stderr).not_to include('Unexpected error')
+    end
+
+    it 'fails with a clear error naming the unconvertible charset declared with an uppercase parameter name' do
+      url = serve(
+        'text/markdown; CHARSET=windows-1258',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include(
+        "Content from #{url} is not valid UTF-8 and declares an unsupported charset windows-1258"
+      )
+      expect(stderr).not_to include('Unexpected error')
+    end
+
+    it 'fails with a clear error when the declared charset is empty' do
+      url = serve(
+        'text/markdown; charset=',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("Content from #{url} is not valid UTF-8 and declares an empty charset")
+      expect(stderr).not_to include('Unexpected error')
+    end
+
+    it 'fails with a clear error when the declared quoted charset is empty' do
+      url = serve(
+        'text/markdown; charset=""',
+        "# Page\n\nCaf\xe9 https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(1)
+      expect(stderr).to include("Content from #{url} is not valid UTF-8 and declares an empty charset")
+      expect(stderr).not_to include('Unexpected error')
+    end
+
+    it 'converts .html URLs in content served with an unknown charset when the body is valid UTF-8' do
+      url = serve(
+        'text/markdown; charset=bogus-charset',
+        "# Page\n\nCafé https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md', 'Café')
+    end
   end
 
   context 'compare' do
@@ -199,6 +319,44 @@ RSpec.describe 'content encoding over --url' do
 
     it 'reports on content served with a quoted charset' do
       url = serve('text/markdown; charset="utf-8"', "# Page\n\nCafé page\n")
+
+      _stdout, stderr, status = run_cli('compare', '--url', url)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stderr).to be_empty
+    end
+
+    it 'reports on content served with an uppercase charset parameter name' do
+      url = serve(
+        'text/markdown; CHARSET=iso-8859-1',
+        "# Page\n\nCaf\xe9 page\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      _stdout, stderr, status = run_cli('compare', '--url', url)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stderr).to be_empty
+    end
+
+    it 'estimates tokens from the decoded text for a response declaring UTF-8 with an uppercase parameter name' do
+      url = serve(
+        'text/markdown; CHARSET=utf-8',
+        '<html><head><meta charset="utf-8"></head><body><p>Żółw gęsty jąka źdźbło na fuksji</p></body></html>'
+          .dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('compare', '--url', url)
+
+      expect(status.exitstatus).to eq(0)
+      # 100 characters, not the 108 raw bytes a BINARY body would count
+      expect(stdout).to include('(~25 tokens)')
+    end
+
+    it 'reports on content served with an unknown charset' do
+      url = serve(
+        'text/markdown; charset=bogus-charset',
+        "# Page\n\nCaf\xe9 page\n".dup.force_encoding(Encoding::BINARY)
+      )
 
       _stdout, stderr, status = run_cli('compare', '--url', url)
 

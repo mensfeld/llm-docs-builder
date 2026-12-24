@@ -187,10 +187,7 @@ module LlmDocsBuilder
     #   decoded with its declared charset, or is not valid UTF-8 and no usable charset is declared
     def body_with_declared_encoding(response, url_string)
       body = response.body
-      charset = response.type_params['charset']
-      # RFC 9110 allows a quoted-string parameter value and Net::HTTP keeps its quotes
-      charset = charset[1..-2] if charset&.start_with?('"') && charset.end_with?('"') && charset.length > 1
-      declared_in_header = !charset.nil?
+      charset = declared_charset(response)
       charset ||= meta_charset(response, body)
 
       if charset
@@ -205,26 +202,53 @@ module LlmDocsBuilder
             "Content from #{url_string} is not valid #{charset}"
           )
         end
-
-        return body if declared_in_header # unknown or undecodable header charset name: keep the body BINARY
       end
 
       return body unless @validate_encoding
 
-      # The pipeline reads a charset-less body as UTF-8; fail here, where the URL is known.
+      # an empty or unusable charset falls through to the UTF-8 check, which names the cause
+      validate_untagged_body(body, charset, url_string)
+    end
+
+    # Read the charset the Content-Type header declares; RFC 9110 parameter names are
+    # case-insensitive and Net::HTTPHeader#type_params keeps their case
+    #
+    # @param response [Net::HTTPSuccess] successful response
+    # @return [String, nil] declared charset name, nil when the header declares none
+    def declared_charset(response)
+      charset = response.type_params.find { |name, _| name.casecmp?('charset') }&.last
+      # RFC 9110 allows a quoted-string parameter value and Net::HTTP keeps its quotes
+      return charset unless charset&.start_with?('"') && charset.end_with?('"') && charset.length > 1
+
+      charset[1..-2]
+    end
+
+    # The pipeline reads an untagged body as UTF-8; fail here, where the URL is known
+    #
+    # @param body [String] response body, BINARY
+    # @param charset [String, nil] declared charset name, nil when none was declared
+    # @param url_string [String] URL the body was fetched from
+    # @return [String] the body when it is valid UTF-8
+    # @raise [Errors::GenerationError] when the body is not valid UTF-8
+    def validate_untagged_body(body, charset, url_string)
       return body if body.dup.force_encoding(Encoding::UTF_8).valid_encoding?
 
-      if charset
+      if charset.nil?
+        raise(
+          Errors::GenerationError,
+          "Content from #{url_string} is not valid UTF-8 and declares no charset"
+        )
+      elsif charset.empty?
+        raise(
+          Errors::GenerationError,
+          "Content from #{url_string} is not valid UTF-8 and declares an empty charset"
+        )
+      else
         raise(
           Errors::GenerationError,
           "Content from #{url_string} is not valid UTF-8 and declares an unsupported charset #{charset}"
         )
       end
-
-      raise(
-        Errors::GenerationError,
-        "Content from #{url_string} is not valid UTF-8 and declares no charset"
-      )
     end
 
     # Read the charset an HTML page declares in its meta tags; the body arrives BINARY, so scan
