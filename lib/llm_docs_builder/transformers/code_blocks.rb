@@ -100,9 +100,6 @@ module LlmDocsBuilder
       # An empty line and the break before it
       BLANK_LINE_PATTERN = /\n\r?\n/
 
-      # First line of content with CRLF line endings
-      CRLF_FIRST_LINE_PATTERN = /\A[^\n]*\r\n/
-
       # Possible opener of a CommonMark HTML block type 1, 3, 4 or 5, which blank lines do not end
       RAW_HTML_OPENER_PATTERN = /<(?:\?|!(?!--)|#{HTML_TYPE1_PATTERN})/
 
@@ -456,11 +453,11 @@ module LlmDocsBuilder
         # @param line_start [Integer] byte offset of the line start
         # @return [Boolean] false when every possible opener before the line has its closer before it
         def raw_html_open?(line_start)
-          @raw_html_start ||= @text.byteindex(RAW_HTML_OPENER_PATTERN) || @text.bytesize
+          @raw_html_start ||= @text.byteindex('<') || @text.bytesize
           while @raw_html_start < line_start
             return true if raw_html_end(@raw_html_start) >= line_start
 
-            @raw_html_start = @text.byteindex(RAW_HTML_OPENER_PATTERN, @raw_html_start + 1) || @text.bytesize
+            @raw_html_start = @text.byteindex('<', @raw_html_start + 1) || @text.bytesize
           end
           false
         end
@@ -468,8 +465,12 @@ module LlmDocsBuilder
         # The first closer after a possible opener, kept per closer so that openers sharing one search it once
         #
         # @param opener [Integer] byte offset of the opener's `<`
-        # @return [Integer] byte offset of the closer, the content's end when there is none
+        # @return [Integer] byte offset of the closer, the content's end when there is none, or the offset
+        #   itself when it is no opener
         def raw_html_end(opener)
+          @scanner.pos = opener
+          return opener unless @scanner.match?(RAW_HTML_OPENER_PATTERN)
+
           closer = case @text.getbyte(opener + 1)
                    when QUESTION_BYTE then '?>'
                    when BANG_BYTE then @text.getbyte(opener + 2) == BRACKET_BYTE ? ']]>' : '>'
@@ -558,7 +559,7 @@ module LlmDocsBuilder
           return @pos if leaf.nil? || (@leaf_started && @html&.first == 2)
 
           while @pos < @text.bytesize
-            fast_run_to_stop if @paragraph && @containers.empty?
+            fast_run_to_stop if @paragraph
             break if @pos >= @text.bytesize
 
             read_line
@@ -600,7 +601,7 @@ module LlmDocsBuilder
 
         # Skip the lines up to the next one that can end the paragraph or open a block, without reading them
         #
-        # Only valid with an open paragraph and no container and no HTML block open; the stop line itself
+        # Only valid with an open paragraph, which such lines continue in any container; the stop line itself
         # is left to be read normally, as it may only continue the paragraph after all.
         #
         # @return [void]
@@ -652,7 +653,9 @@ module LlmDocsBuilder
           @plain_chunk = false
           @raw_html_start = nil
           @raw_html_ends = {}
-          @blank_line = text.match?(CRLF_FIRST_LINE_PATTERN) ? BLANK_LINE_PATTERN : "\n\n"
+          line_end = text.byteindex("\n") || 0
+          crlf = line_end.positive? && text.getbyte(line_end - 1) == CARRIAGE_BYTE
+          @blank_line = crlf ? BLANK_LINE_PATTERN : "\n\n"
           @scan_line_start = 0
           @scan_line_end = -1
           @stop_from = nil
@@ -902,8 +905,8 @@ module LlmDocsBuilder
         :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN, :THEMATIC_BREAK_RUN_PATTERN, :SETEXT_UNDERLINE_PATTERN,
         :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE, :SPACE_BYTE, :LINE_FEED_BYTE, :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE,
         :QUESTION_BYTE, :BRACKET_BYTE, :HASH_BYTE, :TAB_BYTE, :PLACEHOLDER_BYTE, :CONTINUATION_INDENT, :TAB_STOP,
-        :FAST_STOP_BODY_PATTERN, :BLANK_LINE_PATTERN, :CRLF_FIRST_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN,
-        :FAST_STOP_PATTERN, :FAST_STOP_LINE_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
+        :FAST_STOP_BODY_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
+        :FAST_STOP_LINE_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
 
       private
 
