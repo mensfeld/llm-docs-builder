@@ -1,0 +1,8 @@
+# zizmor configuration (https://docs.zizmor.sh/configuration/).
+rules:
+  # The self-repository audit wants the new `uses: $/...` form for local
+  # actions, which actionlint rejects. This repo has no local actions and no
+  # actionlint today, so the disable is inert; it keeps that audit off until
+  # actionlint supports the form.
+  self-repository:
+    disable: true
