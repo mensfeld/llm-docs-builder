@@ -97,6 +97,20 @@ module LlmDocsBuilder
       # the paragraph before it. Both stop patterns compose it, so they can never drift apart
       FAST_STOP_BODY_PATTERN = /(?: {0,3}[>#<*_+=\d-]| {4}| *\t|\u0000| *(?=\r?\n))/
 
+      # Start of text that opens no block: a character that starts none, or emphasis
+      TEXT_START_PATTERN = /[^\s>#<*_+=\d\u0000-]|\*{1,2}[^*\s]/
+
+      # List or blockquote marker with text after it, a paragraph line whether or not the marker opens a block
+      MARKER_TEXT_LINE_PATTERN = / {0,3}(?:#{LIST_MARKER_PATTERN} {1,3}|> ?)#{TEXT_START_PATTERN}/
+
+      # Rest of a paragraph line and the text lines after it, up to the first `-->`; a text line continues an
+      # open paragraph at any indentation
+      TEXT_RUN_PATTERN = /(?:\n[ \t]*#{TEXT_START_PATTERN}(?:(?!-->)[^\n])*+)*+(?:\n[ \t]*)?-->/
+
+      # {CodeBlocks::TEXT_RUN_PATTERN} in a blockquote, where the lines may have its marker
+      QUOTED_TEXT_RUN_PATTERN =
+        /(?:\n>?[ \t]*#{TEXT_START_PATTERN}(?:(?!-->)[^\n])*+)*+(?:\n>?[ \t]*)?-->/
+
       # An empty line and the break before it
       BLANK_LINE_PATTERN = /\n\r?\n/
 
@@ -412,6 +426,32 @@ module LlmDocsBuilder
 
         private
 
+        # Start with no line, chunk, limit or raw HTML block known
+        #
+        # @return [void]
+        def start_limits
+          @limit = 0
+          @html_column = nil
+          @next_end = -1
+          @plain_until = 0
+          @removed_until = 0
+          @chunk_end = 0
+          @chunk_start = 0
+          @chunk_blank = nil
+          @chunk_stop = 0
+          @first_tag = -1
+          @raw_html_start = nil
+          @raw_html_ends = {}
+          @last_raw_html_end = -1
+          line_end = @text.byteindex("\n") || 0
+          crlf = line_end.positive? && @text.getbyte(line_end - 1) == CARRIAGE_BYTE
+          @blank_line = crlf ? BLANK_LINE_PATTERN : "\n\n"
+          @scan_line_start = 0
+          @scan_line_end = -1
+          @stop_from = nil
+          @stop = nil
+        end
+
         # Whether a comment closes at its first `-->` without the block pass deciding it
         #
         # It does when the `-->` is on the comment's own line, when only up to three spaces precede the comment
@@ -428,38 +468,77 @@ module LlmDocsBuilder
           return false unless @scan_line_start < @chunk_stop || paragraph_line?
 
           stop = next_stop(@scan_line_end)
-          stop.nil? || @next_end <= stop
+          return true if stop.nil? || @next_end <= stop
+
+          quoted = @text.getbyte(@scan_line_start) == QUOTE_BYTE
+          @scanner.pos = @scan_line_end
+          !@scanner.match?(quoted ? QUOTED_TEXT_RUN_PATTERN : TEXT_RUN_PATTERN).nil?
         end
 
         # Check whether the comment's line continues or starts a paragraph in the chunk {#enter_chunk} found
         #
-        # It does when the line cannot start a block and no `<` before it can have opened an HTML block. The
-        # `<` of a removed comment opens none past the line that comment ends on.
+        # It does when the line cannot start a block, or has text after its marker, and no `<` before it can have
+        # opened an HTML block. The `<` of a removed comment opens none past the line that comment ends on.
         #
         # @return [Boolean] true when it does
         def paragraph_line?
-          @scan_line_start.between?(@removed_until, @first_tag) &&
-            next_stop(@scan_line_start) != @scan_line_start
+          return false unless @scan_line_start.between?(@removed_until, @first_tag)
+          return true if next_stop(@scan_line_start) != @scan_line_start
+
+          @scanner.pos = @scan_line_start
+          !@scanner.match?(MARKER_TEXT_LINE_PATTERN).nil?
         end
 
-        # Find the chunk between two empty lines that holds the comment's line, and restart the block pass at its
-        # start when nothing is open there
+        # Find the chunk between two empty lines that holds the comment's line
         #
         # An empty line ends every paragraph and HTML block but the ones {CodeBlocks::RAW_HTML_OPENER_PATTERN}
-        # opens or a comment that runs across it; an unindented line after it also leaves every container. Up to
-        # `@chunk_stop`, the first line that can start a block, the lines from there are one paragraph.
+        # opens or a comment that runs across it. Up to `@chunk_stop`, the first line that can start a block, the
+        # lines from the chunk's start are one paragraph.
         #
         # @return [void]
         def enter_chunk
-          blank = @text.byterindex(@blank_line, @scan_line_start - 1) if @scan_line_start.positive?
-          chunk_start = blank ? @text.byteindex("\n", blank + 1) + 1 : 0
-          clean = chunk_start >= @removed_until && !raw_html_open?(chunk_start)
-          indented = [SPACE_BYTE, TAB_BYTE, PLACEHOLDER_BYTE].include?(@text.getbyte(chunk_start))
-          restart_at(chunk_start) if clean && !indented && chunk_start > @pos
-
-          @first_tag = clean ? @text.byteindex('<', chunk_start) : -1
-          @chunk_stop = clean ? next_stop(chunk_start) || @text.bytesize : 0
+          @chunk_blank = blank_line_before(@scan_line_start)
+          @chunk_start = line_after_blank(@chunk_blank)
+          clean = @chunk_start >= @removed_until && !raw_html_open?(@chunk_start)
+          @first_tag = clean ? @text.byteindex('<', @chunk_start) : -1
+          @chunk_stop = clean ? next_stop(@chunk_start) || @text.bytesize : 0
           @chunk_end = @text.byteindex(@blank_line, @scan_line_start) || @text.bytesize
+        end
+
+        # The last empty line before a byte offset
+        #
+        # @param offset [Integer] byte offset to search back from
+        # @return [Integer, nil] byte offset of the break before the empty line, nil when there is none
+        def blank_line_before(offset)
+          @text.byterindex(@blank_line, offset - 1) if offset.positive?
+        end
+
+        # The start of the line after an empty one
+        #
+        # @param blank [Integer, nil] byte offset of the break before the empty line
+        # @return [Integer] byte offset of the line start, the content's start when there is no empty line
+        def line_after_blank(blank)
+          blank ? @text.byteindex("\n", blank + 1) + 1 : 0
+        end
+
+        # Continue the block pass at the last line before the comment where nothing is open, if it is ahead
+        #
+        # An unindented line after an empty one leaves every container and every block that the empty line did not
+        # end, but for an HTML block or a comment that runs across it.
+        #
+        # @return [void]
+        def skip_closed_blocks
+          line = @chunk_start
+          blank = @chunk_blank
+          while line > @pos
+            unless [SPACE_BYTE, TAB_BYTE, PLACEHOLDER_BYTE, LINE_FEED_BYTE, CARRIAGE_BYTE].include?(@text.getbyte(line))
+              restart_at(line) if line >= @removed_until && !raw_html_open?(line) && line > @last_raw_html_end
+              return
+            end
+
+            blank = blank_line_before(blank)
+            line = line_after_blank(blank)
+          end
         end
 
         # Whether an HTML block that empty lines do not end may still be open at a line start
@@ -493,7 +572,9 @@ module LlmDocsBuilder
           found = @raw_html_ends[closer]
           return found if found && found > opener
 
-          @raw_html_ends[closer] = @text.byteindex(closer, opener + 1) || @text.bytesize
+          found = @text.byteindex(closer, opener + 1) || @text.bytesize
+          @last_raw_html_end = found if found > @last_raw_html_end
+          @raw_html_ends[closer] = found
         end
 
         # Continue the block pass at a line start, with nothing open
@@ -545,21 +626,26 @@ module LlmDocsBuilder
         def comment_limit(offset)
           return own_line?(offset) ? nil : @limit if offset < @limit
 
+          skip_closed_blocks
           fast_forward(@scan_line_start) if @containers.empty? && @html.nil?
           read_line while @pos <= @scan_line_start
           return nil if offset == @off && @indent < CONTINUATION_INDENT
 
-          @leaf_column = @consumed
+          @html_column = @html && @consumed
           @limit = leaf_limit
         end
 
         # Check whether a comment in the leaf block of the kept limit starts its own line
         #
+        # Only one in an HTML block can: in a paragraph it would have ended the paragraph.
+        #
         # @param offset [Integer] byte offset of the comment's `<!--`
         # @return [Boolean] true when only indentation and blockquote markers precede it
         def own_line?(offset)
+          return false unless @html_column
+
           prefix = @text.byteslice(@scan_line_start, offset - @scan_line_start)
-          prefix.match?(/\A[ >]*\z/) && prefix.size - @leaf_column < CONTINUATION_INDENT
+          prefix.match?(/\A[ >]*\z/) && prefix.size - @html_column < CONTINUATION_INDENT
         end
 
         # The end of the leaf block holding the line just read, reading forward until that leaf closes
@@ -657,24 +743,8 @@ module LlmDocsBuilder
           @leaf_closed_at = 0
           @line_start = 0
           @content_end = 0
-          @limit = 0
           @break_run_end = 0
-          @leaf_column = 0
-          @next_end = -1
-          @plain_until = 0
-          @removed_until = 0
-          @chunk_end = 0
-          @chunk_stop = 0
-          @first_tag = -1
-          @raw_html_start = nil
-          @raw_html_ends = {}
-          line_end = text.byteindex("\n") || 0
-          crlf = line_end.positive? && text.getbyte(line_end - 1) == CARRIAGE_BYTE
-          @blank_line = crlf ? BLANK_LINE_PATTERN : "\n\n"
-          @scan_line_start = 0
-          @scan_line_end = -1
-          @stop_from = nil
-          @stop = nil
+          start_limits
           reset_line
         end
 
@@ -920,7 +990,8 @@ module LlmDocsBuilder
         :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN, :THEMATIC_BREAK_RUN_PATTERN, :SETEXT_UNDERLINE_PATTERN,
         :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE, :SPACE_BYTE, :LINE_FEED_BYTE, :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE,
         :QUESTION_BYTE, :BRACKET_BYTE, :HASH_BYTE, :TAB_BYTE, :PLACEHOLDER_BYTE, :CONTINUATION_INDENT, :TAB_STOP,
-        :FAST_STOP_BODY_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
+        :FAST_STOP_BODY_PATTERN, :TEXT_START_PATTERN, :MARKER_TEXT_LINE_PATTERN, :TEXT_RUN_PATTERN,
+        :QUOTED_TEXT_RUN_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
         :FAST_STOP_LINE_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
 
       private
