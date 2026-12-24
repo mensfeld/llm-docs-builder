@@ -97,6 +97,9 @@ module LlmDocsBuilder
       # An empty line and the break before it
       BLANK_LINE_PATTERN = /\n\r?\n/
 
+      # First line of content with CRLF line endings
+      CRLF_FIRST_LINE_PATTERN = /\A[^\n]*\r\n/
+
       # Possible opener of a CommonMark HTML block type 1, 3, 4 or 5, which blank lines do not end
       RAW_HTML_OPENER_PATTERN = /<(?:\?|!(?!--)|#{HTML_TYPE1_PATTERN})/
 
@@ -128,8 +131,14 @@ module LlmDocsBuilder
       # Byte of `?`
       QUESTION_BYTE = '?'.ord
 
+      # Byte of `[`
+      BRACKET_BYTE = '['.ord
+
       # Byte of `#`
       HASH_BYTE = '#'.ord
+
+      # First byte of a placeholder
+      PLACEHOLDER_BYTE = 0
 
       # Byte of a tab
       TAB_BYTE = "\t".ord
@@ -177,13 +186,16 @@ module LlmDocsBuilder
           (65..90).cover?(byte) || (97..122).cover?(byte)
         end
 
-        # Check whether the line holds the closer of the open HTML block
+        # End the open HTML block when the line holds its closer
         #
-        # @return [Boolean] true when it does
-        def html_line_closes?
-          line = @text.byteslice(@off, @content_end - @off)
+        # @param line [String] the line's text, or the code its placeholder stands for
+        # @return [void]
+        def close_html(line)
           closer = @html[1]
-          closer.is_a?(Regexp) ? line.match?(closer) : line.include?(closer)
+          return if closer.nil? || !(closer.is_a?(Regexp) ? line.match?(closer) : line.include?(closer))
+
+          close_leaf(@pos)
+          @html = nil
         end
 
         # Open an HTML block at the current position
@@ -197,10 +209,7 @@ module LlmDocsBuilder
           close_paragraph
           @html = type
           open_leaf
-          if type[0] <= 5 && html_line_closes?
-            close_leaf(@pos)
-            @html = nil
-          end
+          close_html(@text.byteslice(@off, @content_end - @off))
           @leaf_started = true
           :leaf
         end
@@ -217,10 +226,7 @@ module LlmDocsBuilder
               @html = nil
               return false
             end
-            if @html[0] <= 5 && html_line_closes?
-              close_leaf(@pos)
-              @html = nil
-            end
+            close_html(@text.byteslice(@off, @content_end - @off))
             return true
           end
           close_leaf(@line_start)
@@ -405,31 +411,60 @@ module LlmDocsBuilder
           return true if @next_end < @scan_line_end || start == @scan_line_start
 
           enter_chunk if @scan_line_start >= @chunk_end
-          return false if @scan_line_start >= @chunk_stop
+          return false unless @plain_chunk
 
           stop = next_stop(@scan_line_end)
           stop.nil? || @next_end <= stop
         end
 
-        # Find the lines between two empty lines that hold the comment's line, and restart the block pass there
-        # when nothing is open at their start
+        # Decide whether the comment's line is in a plain paragraph, for all lines up to `@chunk_end`, and restart
+        # the block pass after the empty line before it when nothing is open there
         #
         # An unindented line after an empty one leaves every container, paragraph and HTML block but the ones
         # {CodeBlocks::RAW_HTML_OPENER_PATTERN} opens or a comment that runs across the empty line. Up to the
-        # first line that can start a block, such lines are one paragraph.
+        # first line that can start a block, the lines from there are one paragraph.
         #
         # @return [void]
         def enter_chunk
-          blank = @text.byterindex(BLANK_LINE_PATTERN, @scan_line_start - 1) if @scan_line_start.positive?
+          blank = @text.byterindex(@blank_line, @scan_line_start - 1) if @scan_line_start.positive?
           chunk_start = blank ? @text.byteindex("\n", blank + 1) + 1 : 0
-          @chunk_end = @text.byteindex(BLANK_LINE_PATTERN, @scan_line_start) || @text.bytesize
-          @raw_html_start ||= @text.byteindex(RAW_HTML_OPENER_PATTERN) || @text.bytesize
-          @chunk_stop = 0
-          return if chunk_start < @removed_until || chunk_start > @raw_html_start
-          return if [SPACE_BYTE, TAB_BYTE].include?(@text.getbyte(chunk_start))
+          clean = chunk_start >= @removed_until && !raw_html_open?(chunk_start) &&
+                  ![SPACE_BYTE, TAB_BYTE, PLACEHOLDER_BYTE].include?(@text.getbyte(chunk_start))
+          restart_at(chunk_start) if clean && chunk_start > @pos
 
-          restart_at(chunk_start) if chunk_start > @pos
-          @chunk_stop = next_stop(chunk_start) || @text.bytesize
+          stop = clean ? next_stop(chunk_start) || @text.bytesize : 0
+          @plain_chunk = @scan_line_start < stop
+          @chunk_end = @plain_chunk ? stop : @text.byteindex(@blank_line, @scan_line_start) || @text.bytesize
+        end
+
+        # Whether an HTML block that empty lines do not end may still be open at a line start
+        #
+        # @param line_start [Integer] byte offset of the line start
+        # @return [Boolean] false when every possible opener before the line has its closer before it
+        def raw_html_open?(line_start)
+          @raw_html_start ||= @text.byteindex(RAW_HTML_OPENER_PATTERN) || @text.bytesize
+          while @raw_html_start < line_start
+            return true if raw_html_end(@raw_html_start) >= line_start
+
+            @raw_html_start = @text.byteindex(RAW_HTML_OPENER_PATTERN, @raw_html_start + 1) || @text.bytesize
+          end
+          false
+        end
+
+        # The first closer after a possible opener, kept per closer so that openers sharing one search it once
+        #
+        # @param opener [Integer] byte offset of the opener's `<`
+        # @return [Integer] byte offset of the closer, the content's end when there is none
+        def raw_html_end(opener)
+          closer = case @text.getbyte(opener + 1)
+                   when QUESTION_BYTE then '?>'
+                   when BANG_BYTE then @text.getbyte(opener + 2) == BRACKET_BYTE ? ']]>' : '>'
+                   else HTML_TYPE1_CLOSER_PATTERN
+                   end
+          found = @raw_html_ends[closer]
+          return found if found && found > opener
+
+          @raw_html_ends[closer] = @text.byteindex(closer, opener + 1) || @text.bytesize
         end
 
         # Continue the block pass at a line start, with nothing open
@@ -500,10 +535,13 @@ module LlmDocsBuilder
 
         # The end of the leaf block holding the line just read, reading forward until that leaf closes
         #
+        # A line that opens a comment block holds the limit of its later comments, as the text before them is
+        # inside that block's own comment.
+        #
         # @return [Integer] the limit
         def leaf_limit
           leaf = @leaf_id
-          return @pos unless leaf
+          return @pos if leaf.nil? || (@leaf_started && @html&.first == 2)
 
           while @pos < @text.bytesize
             fast_run_to_stop if @paragraph && @containers.empty?
@@ -596,8 +634,10 @@ module LlmDocsBuilder
           @plain_until = 0
           @removed_until = 0
           @chunk_end = 0
-          @chunk_stop = 0
+          @plain_chunk = false
           @raw_html_start = nil
+          @raw_html_ends = {}
+          @blank_line = text.match?(CRLF_FIRST_LINE_PATTERN) ? BLANK_LINE_PATTERN : "\n\n"
           @scan_line_start = 0
           @scan_line_end = -1
           @stop_from = nil
@@ -634,6 +674,8 @@ module LlmDocsBuilder
         #
         # @return [Boolean] true when the line holds only a code block placeholder
         def placeholder_line?
+          return false unless @text.getbyte(@line_start) == PLACEHOLDER_BYTE
+
           @scanner.pos = @line_start
           !@scanner.check(CODE_BLOCK_LINE_PATTERN).nil?
         end
@@ -644,14 +686,14 @@ module LlmDocsBuilder
         # @return [void]
         def read_placeholder_line
           @scanner.pos = @line_start
-          code = @code_blocks[@scanner.check(CODE_BLOCK_LINE_PATTERN)[1].to_i]
-          stand_in = code.to_s[/\A[^\r\n]*/]
+          code = @code_blocks[@scanner.check(CODE_BLOCK_LINE_PATTERN)[1].to_i].to_s
+          stand_in = code[/\A[^\r\n]*/]
           @scan = stand_in
           @scan_end = stand_in.bytesize
           match_containers
-          if @html && !@missed
-            return
-          end
+          return close_html(code) if @html && !@missed
+
+          @html = nil
           drop_missed
           close_paragraph
           open_leaf
@@ -824,16 +866,16 @@ module LlmDocsBuilder
         end
       end
 
-      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_MARKER_PATTERN,
-        :LIST_ITEM_PATTERN, :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :CODE_PLACEHOLDER_PATTERN,
-        :CODE_BLOCK_PLACEHOLDER_PATTERN, :CODE_BLOCK_LINE_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN,
-        :INLINE_CODE_PATTERN, :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE,
-        :HTML_BLOCK_TAGS, :HTML_TAG_BLOCK_START_PATTERN, :HTML_TYPE1_PATTERN,
-        :HTML_TYPE1_CLOSER_PATTERN, :TYPE7_ATTR_PATTERN, :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN,
-        :SETEXT_UNDERLINE_PATTERN, :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE, :SPACE_BYTE, :LINE_FEED_BYTE,
-        :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE, :QUESTION_BYTE, :HASH_BYTE, :TAB_BYTE, :CONTINUATION_INDENT,
-        :TAB_STOP, :FAST_STOP_BODY_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
-        :FAST_STOP_LINE_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
+      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_MARKER_PATTERN, :LIST_ITEM_PATTERN,
+        :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN,
+        :CODE_BLOCK_LINE_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN, :INLINE_CODE_PATTERN,
+        :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :HTML_BLOCK_TAGS,
+        :HTML_TAG_BLOCK_START_PATTERN, :HTML_TYPE1_PATTERN, :HTML_TYPE1_CLOSER_PATTERN, :TYPE7_ATTR_PATTERN,
+        :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN, :SETEXT_UNDERLINE_PATTERN, :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE,
+        :SPACE_BYTE, :LINE_FEED_BYTE, :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE, :QUESTION_BYTE, :BRACKET_BYTE, :HASH_BYTE,
+        :TAB_BYTE, :PLACEHOLDER_BYTE, :CONTINUATION_INDENT, :TAB_STOP, :FAST_STOP_BODY_PATTERN, :BLANK_LINE_PATTERN,
+        :CRLF_FIRST_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN, :FAST_STOP_LINE_PATTERN, :HtmlBlocks,
+        :LineMatching, :CommentLimits, :BlockState
 
       private
 
