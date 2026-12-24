@@ -222,16 +222,24 @@ module LlmDocsBuilder
 
           unless @missed
             if @blank && @html[0] >= 6
-              close_leaf(@line_start)
-              @html = nil
+              leave_html
               return false
             end
             close_html(@text.byteslice(@off, @content_end - @off))
             return true
           end
+          leave_html
+          false
+        end
+
+        # End the open HTML block, if any, before the line
+        #
+        # @return [void]
+        def leave_html
+          return unless @html
+
           close_leaf(@line_start)
           @html = nil
-          false
         end
       end
 
@@ -696,7 +704,7 @@ module LlmDocsBuilder
           match_containers
           return close_html(code) if @html && !@missed
 
-          @html = nil
+          leave_html
           drop_missed
           close_paragraph
           open_leaf

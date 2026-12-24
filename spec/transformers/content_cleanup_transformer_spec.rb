@@ -1032,6 +1032,12 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'a list item with a tab-indented paragraph' => ["-   q\n\n\tx <!-- W1\n--> c\n", "-   q\n\n\tx  c\n"],
         'a list item not starting at 1 after a quote' =>
           ["  x <!-- a\n> p\n\n2. o\n  x <!-- W1\n--> c\n", "  x <!-- a\n> p\n\n2. o\n  x  c\n"],
+        'an HTML block in a list item before a fence' =>
+          ["2. <div>\n   x <!-- W1\n   b --> c\n```\ny\n```\n", "2. <div>\n   x  c\n```\ny\n```\n"],
+        'a paragraph after a quoted HTML block and a fence' =>
+          ["> <pre>\n```\ncode\n```\nx <!-- W1\nb --> c\n", "> <pre>\n```\ncode\n```\nx  c\n"],
+        'a paragraph after an HTML block that starts with a comment' =>
+          ["<div>\n  <!-- a\n  b -->\n\ny <!-- W1\n2. b --> c\n", "<div>\n  \n\ny  c\n"],
         'a comment block that a later comment follows after an empty line' =>
           ["<!-- a\n\n- b --> c\nx <!-- W1\n2. d --> e\n", " c\nx  e\n"],
         'a paragraph with CRLF line endings after an empty line' =>
