@@ -620,6 +620,19 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(times[1] / times[0]).to be < 8
       end
 
+      it 'scans comments on lines of their own in one list without empty lines in linear time' do
+        times = [4000, 16_000].map do |count|
+          content = "- x\n\n#{"  - y\n    <!-- a\n    b -->\n" * count}"
+          Array.new(3) do
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            transformer.transform(content, remove_comments: true)
+            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+          end.min
+        end
+
+        expect(times[1] / times[0]).to be < 8
+      end
+
       it 'scans many comments on one line in linear time' do
         line = "#{'x <!-- c --> ' * 256_000}<!-- open\n"
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -978,6 +991,19 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'a textarea block' => "<textarea>\nx <!-- a\n</textarea>\nW1 --> c\n",
         'an uppercase pre block' => "<PRE>\nx <!-- a\n</PRE>\nW1 --> c\n",
         'a list item left by its empty first lines' => "-\n\n  x <!-- a\n===\nW1 --> c\n",
+        'an item left by a quote line' => "- x <!-- a\n> b --> c\n",
+        'a quoted paragraph left by a nested quote' => "> x <!-- a\n> > b --> c\n",
+        'a quoted paragraph ended by an empty quote line' => "> x <!-- a\n>\n> b --> c\n",
+        'an item with emphasis ended by a thematic break' => "- **x** <!-- a\n  ***\n  b --> c\n",
+        'an item ended by a nested item at four spaces' => "- x <!-- a\n    - b --> c\n",
+        'an item on the closing line of a pre block' => "<pre>\n- x </pre> <!-- a\nW1 --> c\n",
+        'an item after a pre block that closes past an empty line' =>
+          "- a\n\n<pre>\n\nb\n\n    x <!-- a\n    </pre>\n    W1 --> c\n",
+        'indented code after a pre block that holds a list marker' =>
+          "<pre>\n\n- z\n</pre>\n\n    x <!-- a\n    W1 --> c\n",
+        'indented code in a quote after an empty item' => "- \n>       t <!-- a\n--> c\n",
+        'indented code on the marker line of a list item' => "-       t <!-- a\n--> c\n",
+        'indented code after a thematic break' => "   ***\n    2. t <!-- a\n--> c\n",
         'a list item before one that starts with a comment' => "x <!-- W1\n- <!-- h\n",
         'indented code after an empty quote line' => "x <!-- a\n>\n   \ty <!-- b\nW1 --> c\n",
         'a list item with a tabbed thematic break before it' => "*\t*\t* \n\t  x <!-- a\nW1 --> c\n",
@@ -1069,6 +1095,24 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           ["- <div>\n    <!-- a\n    b -->\n\n- z <!-- W1\n  b --> c\n", "- <div>\n    \n\n- z  c\n"],
         'a list item not starting at 1 after a quoted paragraph' =>
           ["  x <!-- a\n> p\n\n2. o <!-- W1\n   b --> c\n", "  x <!-- a\n> p\n\n2. o  c\n"],
+        'an item with the closer on its own line' => ["- x <!-- a\n  W1\n  -->\n", "- x \n"],
+        'a nested item with the closer on its own line' =>
+          ["- i\n  - x <!-- a\n    W1\n    -->\n", "- i\n  - x \n"],
+        'an item with emphasis at the start of its lines' =>
+          ["- **x** <!-- a\n    *W1* b\n  c --> d\n", "- **x**  d\n"],
+        'a quote with the closer on its own line' => ["> x <!-- a\n> W1\n> -->\n", "> x \n"],
+        'a quote closed on a lazy line' => ["> x <!-- a\n> b\n    W1 --> c\n", "> x  c\n"],
+        'a later nested item after a loose list' =>
+          ["- a\n\n  b <!-- c --> d\n\ne\n\n- i\n\n    <!-- W1\n\n    f -->\n", "- a\n\n  b  d\n\ne\n\n- i\n\n    \n"],
+        'a quoted list item at the end of the content' => ["> - x <!-- W1\n>   b -->", '> - x '],
+        'a list item after two empty lines with CRLF line endings' =>
+          ["- i\r\n\r\n\r\n    x <!-- W1\r\n    b --> c\r\n", "- i\r\n\r\n\r\n    x  c\r\n"],
+        'a list item not starting at 1 that starts with a comment after a quote' =>
+          ["x <!-- a\n> b\n\n10. <!-- z\n--> c\n", "x <!-- a\n> b\n\n10.  c\n"],
+        'a quote in a list item after a comment in an item' =>
+          ["1. o\n      <!-- W0\n-->\n\n- > t <!-- W1\n--> c\n", "1. o\n      \n\n- > t  c\n"],
+        'a lazy line of nested quotes after an earlier comment' =>
+          ["> > - t <!-- a\n   -->\n         <!-- i\n--> c\n", "> > - t \n          c\n"],
         'a comment block that a later comment follows after an empty line' =>
           ["<!-- a\n\n- b --> c\nx <!-- W1\n2. d --> e\n", " c\nx  e\n"],
         'a paragraph with CRLF line endings after an empty line' =>
@@ -1126,6 +1170,26 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         result = transformer.transform("p <!-- q\nr -->\n<!-- z\nx --> <!-- a\nW1 --> c\n", remove_comments: true)
 
         expect(result).to eq("p \n <!-- a\nW1 --> c\n")
+      end
+
+      it 'keeps a comment on an indented lazy line after an earlier comment of a quoted paragraph as text' do
+        content = "> q <!-- a\n> b --> c\nplain\n    <!-- i\n- x --> d\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("> q  c\nplain\n    <!-- i\n- x --> d\n")
+      end
+
+      it 'keeps an unclosed comment on the last line of a comment block with an empty line as text' do
+        result = transformer.transform("<!-- a\n\nb --> c <!-- d\nW1 --> e\n", remove_comments: true)
+
+        expect(result).to eq(" c <!-- d\nW1 --> e\n")
+      end
+
+      it 'keeps a comment indented five spaces in an HTML block after an earlier comment in it as text' do
+        result = transformer.transform("</div>\nx <!-- a\n2. b -->\n     <!-- c\n\n--> d\n", remove_comments: true)
+
+        expect(result).to eq("</div>\nx \n     <!-- c\n\n--> d\n")
       end
 
       it 'keeps an unclosed inline comment after a literal code placeholder as text' do

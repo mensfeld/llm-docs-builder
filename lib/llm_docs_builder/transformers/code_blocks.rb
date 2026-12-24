@@ -532,7 +532,7 @@ module LlmDocsBuilder
           blank = @chunk_blank
           while line > @pos
             unless [SPACE_BYTE, TAB_BYTE, PLACEHOLDER_BYTE, LINE_FEED_BYTE, CARRIAGE_BYTE].include?(@text.getbyte(line))
-              restart_at(line) if line >= @removed_until && !raw_html_open?(line) && line > @last_raw_html_end
+              restart_at(line) if line >= @removed_until && line > @last_raw_html_end
               return
             end
 
