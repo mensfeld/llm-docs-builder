@@ -288,7 +288,8 @@ module LlmDocsBuilder
           @indent = @col - @consumed
         end
 
-        # Consume a blockquote marker and the one space or tab after it
+        # Consume a blockquote marker and the one column of whitespace after it; the other columns of a tab
+        # stay as the indentation of what follows
         #
         # @return [void]
         def consume_quote
@@ -298,7 +299,9 @@ module LlmDocsBuilder
           byte = byte_at(@off)
           return unless [SPACE_BYTE, TAB_BYTE].include?(byte)
 
-          @consumed += byte == TAB_BYTE ? TAB_STOP - (@consumed % TAB_STOP) : 1
+          @consumed += 1
+          return if byte == TAB_BYTE
+
           @off += 1
           @col = @consumed
         end

@@ -691,7 +691,17 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'a self-closing div HTML block' => "x <!-- open\n<div/>\nlater --> end\n",
         'an uppercase div HTML block with an attribute' => "x <!-- open\n<DIV class=\"a\">\nlater --> end\n",
         'an h2 HTML block' => "x <!-- open\n<h2>\nlater --> end\n",
-        'an HTML block with CRLF line endings' => "x <!-- open\r\n<div>\r\nlater --> end\r\n"
+        'an HTML block with CRLF line endings' => "x <!-- open\r\n<div>\r\nlater --> end\r\n",
+        'a thematic break of four stars and a space' => "x <!-- open\n**** \nlater --> end\n",
+        'a thematic break of five stars and a space' => "x <!-- open\n***** \nlater --> end\n",
+        'a thematic break of five underscores and a space' => "x <!-- open\n_____ \nlater --> end\n",
+        'a thematic break of five spaced underscores' => "x <!-- open\n_ _ _ _ _\nlater --> end\n",
+        'a thematic break of five spaced dashes' => "x <!-- open\n- - - - -\nlater --> end\n",
+        'a thematic break of three star pairs' => "x <!-- open\n** ** **\nlater --> end\n",
+        'a thematic break of three underscore pairs' => "x <!-- open\n__ __ __\nlater --> end\n",
+        'a thematic break of three dash pairs' => "x <!-- open\n-- -- --\nlater --> end\n",
+        'a thematic break of tabbed stars' => "x <!-- open\n*\t*\t*\t*\t\nlater --> end\n",
+        'a thematic break of five stars with CRLF line endings' => "x <!-- open\r\n***** \r\nlater --> end\r\n"
       }.each do |name, content|
         it "does not end an unclosed inline comment after #{name}" do
           result = transformer.transform(content, remove_comments: true)
@@ -926,7 +936,32 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'a type 7 tag inside a paragraph' => "p\n<foo bar>\nx <!-- W1\n\nmore --> c\n",
         'a deeper blockquote start after a quoted comment' => "> x <!-- a\n> > W1 --> c\n",
         'a comment after non-ASCII text' => "éx <!-- a\n\nW1 --> c\n",
-        'an empty list item followed by a blank line' => "-\n\nx <!-- a\n\nW1 --> c\n"
+        'an empty list item followed by a blank line' => "-\n\nx <!-- a\n\nW1 --> c\n",
+        'a type 1 block closed on the comment line' => "<pre>\nx <!-- a </pre>\nW1 --> c\n",
+        'a type 1 block that interrupts a paragraph' => "x\n<pre>\ny <!-- a </pre>\nW1 --> c\n",
+        'a script block closed on the comment line' => "<script>\nx <!-- a </script>\nW1 --> c\n",
+        'a type 3 block closed on the comment line' => "<?php\nx <!-- a ?>\nW1 --> c\n",
+        'a type 4 block closed on the comment line' => "<!DOCTYPE\nx <!-- a >\nW1 --> c\n",
+        'a type 5 block closed on the comment line' => "<![CDATA[\nx <!-- a ]]>\nW1 --> c\n",
+        'an HTML block left by leaving its list item' => "- <div>\n  x <!-- a\nW1 --> c\n",
+        'indented code in a list item' => "- i\n\n      code <!-- a\n  W1 --> c\n",
+        'indented code in a list item left by the next line' => "- i\n\n      code <!-- a\nW1 --> c\n",
+        'indented code after a paragraph' => "p\n\n    code <!-- a\nW1 --> c\n",
+        'a script block' => "<script>\nx <!-- a\n</script>\nW1 --> c\n",
+        'a style block' => "<style>\nx <!-- a\n</style>\nW1 --> c\n",
+        'a textarea block' => "<textarea>\nx <!-- a\n</textarea>\nW1 --> c\n",
+        'an uppercase pre block' => "<PRE>\nx <!-- a\n</PRE>\nW1 --> c\n",
+        'a list item left by its empty first lines' => "-\n\n  x <!-- a\n===\nW1 --> c\n",
+        'a list item before one that starts with a comment' => "x <!-- W1\n- <!-- h\n",
+        'indented code after an empty quote line' => "x <!-- a\n>\n   \ty <!-- b\nW1 --> c\n",
+        'a list item with a tabbed thematic break before it' => "*\t*\t* \n\t  x <!-- a\nW1 --> c\n",
+        'a paragraph after a quoted HTML block and a fence' => "> <pre>\n```\ncode\n```\nx <!-- a\n- W1 --> c\n",
+        'a paragraph after a pre block closed in indented lines' =>
+          "<pre>\n\n    code\n    </pre>\nx <!-- a\n- W1 --> c\n",
+        'a paragraph after a pre block with an empty line' => "<pre>\n\ny\n</pre>\n\nx <!-- a\n- W1 --> c\n",
+        'a pre block closed after an empty line' => "<pre>\n\nx <!-- a\n</pre>\nW1 --> c\n",
+        'a script block closed after an earlier pre block' =>
+          "<pre></pre>\n<script>\n\nx <!-- a\n</script>\nW1 --> c\n"
       }.each do |name, content|
         it "keeps an unclosed inline comment in #{name} as text" do
           result = transformer.transform(content, remove_comments: true)
@@ -946,13 +981,110 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'a quote line after a lazily quoted paragraph' => ["> x\ny <!-- a\n> W1 --> c\n", "> x\ny  c\n"],
         'an ordinal item that cannot interrupt a paragraph' => ["p\n10. x <!-- a\n2. W1 --> c\n", "p\n10. x  c\n"],
         'a tab-indented list item' => ["-\tx <!-- a\n\tW1 --> c\n", "-\tx  c\n"],
-        'a comment closed after non-ASCII text' => ["éx <!-- W1 --> c\n", "éx  c\n"]
+        'a comment closed after non-ASCII text' => ["éx <!-- W1 --> c\n", "éx  c\n"],
+        'a block opened by closing span tag' => ["</span>\nx <!-- a\n- W1\n--> c\n", "</span>\nx  c\n"],
+        'a block opened by closing tag with a space before its end' =>
+          ["</b >\nx <!-- a\n- W1\n--> c\n", "</b >\nx  c\n"],
+        'a block opened by closing pre tag' => ["</pre>\nx <!-- a\n- W1\n--> c\n", "</pre>\nx  c\n"],
+        'a block opened by closing tag with a hyphen and a digit' =>
+          ["</x-y1>\nx <!-- a\n- W1\n--> c\n", "</x-y1>\nx  c\n"],
+        'a block opened by self-closing tag' => ["<b/>\nx <!-- a\n- W1\n--> c\n", "<b/>\nx  c\n"],
+        'a block opened by tag with an unquoted attribute' => ["<b c=d>\nx <!-- a\n- W1\n--> c\n", "<b c=d>\nx  c\n"],
+        'a block opened by tag with a single-quoted attribute' =>
+          ["<b c='d'>\nx <!-- a\n- W1\n--> c\n", "<b c='d'>\nx  c\n"],
+        'a block opened by tag with a double-quoted attribute' =>
+          ["<b c=\"d\">\nx <!-- a\n- W1\n--> c\n", "<b c=\"d\">\nx  c\n"],
+        'a block opened by lowercase document type declaration' =>
+          ["<!doctype\nx <!-- a\n- W1\n--> c\n", "<!doctype\nx  c\n"],
+        'a block opened by a quoted closing tag' =>
+          ["> </span>\n> x <!-- a\n> - W1\n> --> c\n", "> </span>\n> x  c\n"],
+        'a block opened by a closing tag in a list item' =>
+          ["- </span>\n  x <!-- a\n  - W1\n  --> c\n", "- </span>\n  x  c\n"],
+        'a processing instruction with a tag end' => ["<?php\nx <!-- a > b\n- W1\n--> c\n?>\n", "<?php\nx  c\n?>\n"],
+        'a CDATA section with a tag end' => ["<![CDATA[\nx <!-- a > b\n- W1\n--> c\n]]>\n", "<![CDATA[\nx  c\n]]>\n"],
+        'a pre block with a fence' => ["<pre>\nx <!-- a\n```\nW1\n```\n--> c\n</pre>\n", "<pre>\nx  c\n</pre>\n"],
+        'a pre block with an empty line' => ["<pre>\n\nx <!-- a\n- W1\n--> c\n</pre>\n", "<pre>\n\nx  c\n</pre>\n"],
+        'a script block after a closed pre block' =>
+          ["<pre>\n</pre>\n\n<script>\n\nx <!-- a\n- W1\n--> c\n</script>\n",
+           "<pre>\n</pre>\n\n<script>\n\nx  c\n</script>\n"],
+        'a processing instruction with an empty line' =>
+          ["<?php\n\nx <!-- a\n- W1\n--> c\n?>\n", "<?php\n\nx  c\n?>\n"],
+        'a CDATA section with an empty line and a tag end' =>
+          ["<![CDATA[ >\n\nx <!-- a\n- W1\n--> c\n]]>\n", "<![CDATA[ >\n\nx  c\n]]>\n"],
+        'a list item filled on its second line' => ["-\n  p\n\n  x <!-- a\n===\nW1 --> c\n", "-\n  p\n\n  x  c\n"],
+        'an HTML block after a closed comment at a line start' =>
+          ["<div>\n<!-- z --> q <!-- b\n- W1\n--> c\n", "<div>\n q  c\n"],
+        'a paragraph after a closed comment on an indented line' =>
+          ["x\n    <!-- z --> q <!-- b\nW1 --> c\n", "x\n     q  c\n"],
+        'an HTML block after an earlier comment in it' =>
+          ["<div>\n  x <!-- a\n  b -->\n  <!-- W1\n\n  p -->\n</div>\n", "<div>\n  x \n  \n</div>\n"],
+        'a list item in a quote with a tab after the quote marker' =>
+          ["> - q\n>\n>\tx <!-- a\n> ===\n> W1 --> c\n", "> - q\n>\n>\tx  c\n"],
+        'a quoted HTML block after an earlier comment in it' =>
+          ["> <div>\n> x <!-- a\n> b -->\n> <!-- W1\n>\n> c -->\n", "> <div>\n> x \n> \n"],
+        'an HTML block in a list item after an earlier comment in it' =>
+          ["- <div>\n  x <!-- a\n  b -->\n     <!-- W1\n\n  c -->\n", "- <div>\n  x \n     \n"],
+        'a paragraph with an earlier comment in it' =>
+          ["- x <!-- a\n  b --> y <!-- W1\n  c --> z\n", "- x  y  z\n"],
+        'a list item at the end of the content' => ["- x <!-- W1\n  b -->", '- x '],
+        'a comment block that starts inside inline code' =>
+          ["-     `a\n<!--` b\nx <!-- W1\nd -->\n", "-     `a\n<!--` b\nx \n"],
+        'a list item with a tab-indented paragraph' => ["-   q\n\n\tx <!-- W1\n--> c\n", "-   q\n\n\tx  c\n"],
+        'a list item not starting at 1 after a quote' =>
+          ["  x <!-- a\n> p\n\n2. o\n  x <!-- W1\n--> c\n", "  x <!-- a\n> p\n\n2. o\n  x  c\n"],
+        'a comment block that a later comment follows after an empty line' =>
+          ["<!-- a\n\n- b --> c\nx <!-- W1\n2. d --> e\n", " c\nx  e\n"],
+        'a paragraph with CRLF line endings after an empty line' =>
+          ["- a\r\n\r\nx <!-- W1\r\n2. b --> c\r\n", "- a\r\n\r\nx  c\r\n"]
       }.each do |name, (content, expected)|
         it "removes a comment closed inside #{name}" do
           result = transformer.transform(content, remove_comments: true)
 
           expect(result).to eq(expected)
         end
+      end
+
+      {
+        'a list marker' => "<!-- z >\n- y --> <!-- a\nW1 --> c\n",
+        'text' => "<!-- z > y\nx --> <!-- a\nW1 --> c\n"
+      }.each do |name, content|
+        it "keeps an unclosed inline comment after a comment block that ends on its line after #{name} as text" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(" <!-- a\nW1 --> c\n")
+        end
+      end
+
+      it 'keeps a comment indented four spaces after an earlier comment of its paragraph as text' do
+        result = transformer.transform("x <!-- a\n    b -->\n    <!-- h\n<pre>\nW1 --> c\n", remove_comments: true)
+
+        expect(result).to eq("x \n    <!-- h\n<pre>\nW1 --> c\n")
+      end
+
+      it 'ends a paragraph after an HTML block that starts with a comment on its own lines' do
+        result = transformer.transform("<div>\n  <!-- a\n  b -->\n\ny <!-- a\n- W1 --> c\n", remove_comments: true)
+
+        expect(result).to eq("<div>\n  \n\ny <!-- a\n- W1 --> c\n")
+      end
+
+      it 'keeps an unclosed comment after a closed one on its line in a list item as text' do
+        result = transformer.transform("2. <div>\n   x <!-- c --> <!-- d\n\nW1 --> e\n", remove_comments: true)
+
+        expect(result).to eq("2. <div>\n   x  <!-- d\n\nW1 --> e\n")
+      end
+
+      it 'keeps a comment on an indented code line after an empty line and code as text' do
+        result = transformer.transform("- ---\n     x\n\ty <!-- c --> <!-- d\n      z --> e\n", remove_comments: true)
+
+        expect(result).to eq("- ---\n     x\n\ty  <!-- d\n      z --> e\n")
+      end
+
+      it 'keeps an unclosed inline comment after a literal code placeholder as text' do
+        content = "x <!-- a\n\u00005b\u0000\nb --> c\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("x <!-- a\n\nb --> c\n")
       end
 
       it 'keeps a comment after a list marker followed by a huge run of spaces as text' do

@@ -326,7 +326,26 @@ RSpec.describe 'transform command' do
       - item
       later --> end.
 
-      <p align="center"><!-- <div>gone</div> --> centered </p>
+      <p align="center"><!--
+      <div>gone</div>
+      --></p>
+
+      </span>
+      Tag <!-- gone
+      - gone
+      --> end.
+
+      Rule <!-- open
+      _ _ _ _ _
+      later --> end.
+
+      <pre>
+      Code <!-- open </pre>
+      later --> end.
+
+      - <div>
+        Item <!-- open
+      later --> end.
 
       > Quote <!-- open
       lazy line
@@ -353,7 +372,22 @@ RSpec.describe 'transform command' do
       - item
       later --> end.
 
-      <p align="center"> centered </p>
+      <p align="center"></p>
+
+      </span>
+      Tag  end.
+
+      Rule <!-- open
+      _ _ _ _ _
+      later --> end.
+
+      <pre>
+      Code <!-- open </pre>
+      later --> end.
+
+      - <div>
+        Item <!-- open
+      later --> end.
 
       > Quote  end.
 
