@@ -76,11 +76,10 @@ module LlmDocsBuilder
       # A complete HTML tag alone on its line: a CommonMark HTML block type 7 start, which cannot interrupt a
       # paragraph and so opens a block only after a blank line; a closing tag takes no attributes
       TYPE7_LINE_PATTERN = %r{<(?:[A-Za-z][A-Za-z0-9-]*(?:#{TYPE7_ATTR_PATTERN})*[ \t]*/?>|\
-[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*(?=\r?\n|\z)}
+/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*(?=\r?\n|\z)}
 
       # Thematic break line: three or more of one of `*`, `_` or `-`, spaces or tabs between them, to the line end
-      THEMATIC_BREAK_PATTERN =
-        /(?:\*[ \t]*\*[ \t]*\*[ \t]*\**|_[ \t]*_[ \t]*_[ \t]*_*|-[ \t]*-[ \t]*-[ \t]*-*)(?=\r?\n|\z)/
+      THEMATIC_BREAK_PATTERN = /(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})(?=\r?\n|\z)/
 
       # Setext heading underline: a run of `=` or of `-` to the line end
       SETEXT_UNDERLINE_PATTERN = /(?:=+|-+)[ \t]*(?=\r?\n|\z)/
@@ -93,7 +92,13 @@ module LlmDocsBuilder
       # The body of a line the fast skip of the block pass cannot pass: one that can start a block, is
       # indented as code, is blank, or holds a code block placeholder; every other line only continues
       # the paragraph before it. Both stop patterns compose it, so they can never drift apart
-      FAST_STOP_BODY_PATTERN = /(?: {0,3}[>#<*_+=\d-]| {4}\S| *\t|\u0000| *(?=\r?\n))/
+      FAST_STOP_BODY_PATTERN = /(?: {0,3}[>#<*_+=\d-]| {4}| *\t|\u0000| *(?=\r?\n))/
+
+      # An empty line and the break before it
+      BLANK_LINE_PATTERN = /\n\r?\n/
+
+      # Possible opener of a CommonMark HTML block type 1, 3, 4 or 5, which blank lines do not end
+      RAW_HTML_OPENER_PATTERN = /<(?:\?|!(?!--)|#{HTML_TYPE1_PATTERN})/
 
       # {CodeBlocks::FAST_STOP_BODY_PATTERN} anchored at the start of a line
       FAST_STOP_PATTERN = /^#{FAST_STOP_BODY_PATTERN}/
@@ -191,7 +196,7 @@ module LlmDocsBuilder
           drop_missed
           close_paragraph
           @html = type
-          open_leaf(@pos)
+          open_leaf
           if type[0] <= 5 && html_line_closes?
             close_leaf(@pos)
             @html = nil
@@ -212,7 +217,6 @@ module LlmDocsBuilder
               @html = nil
               return false
             end
-            join_leaf(@pos)
             if @html[0] <= 5 && html_line_closes?
               close_leaf(@pos)
               @html = nil
@@ -243,7 +247,6 @@ module LlmDocsBuilder
           @indent = 0
           @blank = false
           @missed = false
-          @started = false
           @leaf_started = false
           @scan = @text
           @scan_end = 0
@@ -361,14 +364,10 @@ module LlmDocsBuilder
         end
       end
 
-      # The answer of the block pass to a comment: where its `-->` must precede, line by line, with a cache
+      # The answer of the block pass to a comment: where its `-->` must precede
       #
-      # A line is read once, in phase one up to the line of the comment and in phase two until the leaf
-      # block holding the comment closes; the answer is cached for the other comments of the same line.
+      # The answer holds for every comment of the same leaf block, so it is kept until the scan leaves the block.
       module CommentLimits
-        # The mark of a comment the cache of {CodeBlocks::CommentLimits} does not hold
-        CACHE_MISS = Object.new.freeze
-
         # Decide what the comment at a byte offset becomes, the scanner left past it
         #
         # @param scanner [StringScanner] scan of the content, placed past the comment's `<!--`
@@ -377,46 +376,73 @@ module LlmDocsBuilder
         #   :exhausted when no `-->` remains after it, so no later comment can close either
         def comment_step(scanner, start)
           @next_end = @text.byteindex('-->', start + 4) if @next_end < start + 4
-          track_comment_line(start)
-          if @next_end && start >= @plain_until && comment_closes(start, @next_end)
-            scanner.pos = @next_end + 3
-            return ''
-          end
-
-          limit = comment_limit(start)
-          return nil if limit && start < @plain_until
           return :exhausted if @next_end.nil?
+          return nil if start < @plain_until
 
-          if limit.nil? || @next_end + 3 <= limit
-            scanner.pos = @next_end + 3
-            ''
-          else
-            @plain_until = limit
-            scanner.pos = start + 4
-            nil
+          track_comment_line(start)
+          unless comment_closes?(start)
+            limit = comment_limit(start)
+            if limit && @next_end + 3 > limit
+              @plain_until = limit
+              return nil
+            end
           end
+
+          scanner.pos = @removed_until = @next_end + 3
+          ''
         end
+
+        private
 
         # Whether a comment closes at its first `-->` without the block pass deciding it
         #
-        # It does when the `-->` is on the comment's own line, or when no line between ends its
-        # block: the comment starts its line at column 0 (an HTML block comment running to its
-        # `-->`), or its line and all lines up to the `-->` only continue a paragraph. A `>` before
-        # the `-->` or a block-starting line could end the block early; those go the slow way.
+        # It does when the `-->` is on the comment's own line, when the comment starts its line at column 0,
+        # or when it is in a plain paragraph that no line before the `-->` can end.
         #
         # @param start [Integer] byte offset of the comment's `<!--`
-        # @param next_end [Integer] byte offset of the first `-->` after the comment
         # @return [Boolean] true when the comment surely closes there
-        def comment_closes(start, next_end)
-          return true if next_end < @scan_line_end || start == @scan_line_start
-          return false if start > @scan_line_start &&
-                          next_stop(@scan_line_start) == @scan_line_start
+        def comment_closes?(start)
+          return true if @next_end < @scan_line_end || start == @scan_line_start
+
+          enter_chunk if @scan_line_start >= @chunk_end
+          return false if @scan_line_start >= @chunk_stop
 
           stop = next_stop(@scan_line_end)
-          return false if stop && next_end > stop
+          stop.nil? || @next_end <= stop
+        end
 
-          closer = @text.byteindex('>', @scan_line_end)
-          closer.nil? || closer >= next_end
+        # Find the lines between two empty lines that hold the comment's line, and restart the block pass there
+        # when nothing is open at their start
+        #
+        # An unindented line after an empty one leaves every container, paragraph and HTML block but the ones
+        # {CodeBlocks::RAW_HTML_OPENER_PATTERN} opens or a comment that runs across the empty line. Up to the
+        # first line that can start a block, such lines are one paragraph.
+        #
+        # @return [void]
+        def enter_chunk
+          blank = @text.byterindex(BLANK_LINE_PATTERN, @scan_line_start - 1) if @scan_line_start.positive?
+          chunk_start = blank ? @text.byteindex("\n", blank + 1) + 1 : 0
+          @chunk_end = @text.byteindex(BLANK_LINE_PATTERN, @scan_line_start) || @text.bytesize
+          @raw_html_start ||= @text.byteindex(RAW_HTML_OPENER_PATTERN) || @text.bytesize
+          @chunk_stop = 0
+          return if chunk_start < @removed_until || chunk_start > @raw_html_start
+          return if [SPACE_BYTE, TAB_BYTE].include?(@text.getbyte(chunk_start))
+
+          restart_at(chunk_start) if chunk_start > @pos
+          @chunk_stop = next_stop(chunk_start) || @text.bytesize
+        end
+
+        # Continue the block pass at a line start, with nothing open
+        #
+        # @param line_start [Integer] byte offset of the line start
+        # @return [void]
+        def restart_at(line_start)
+          @pos = line_start
+          @containers.clear
+          @filled.clear
+          @paragraph = false
+          @html = nil
+          @leaf_id = nil
         end
 
         # The first line at or after a byte offset that {CodeBlocks::FAST_STOP_PATTERN} matches, cached
@@ -453,75 +479,40 @@ module LlmDocsBuilder
         # @return [Integer, nil] offset of the end of the block holding the comment, nil when the
         #   comment starts its own line and runs to its `-->` wherever that is
         def comment_limit(offset)
-          cached = cached_limit(offset)
-          return cached unless cached.equal?(CACHE_MISS)
+          return own_line?(offset) ? nil : @limit if offset < @limit
 
-          target = (@text.byterindex("\n", offset) || -1) + 1
-          fast_forward(target) if @containers.empty? && @html.nil?
-          read_line while @pos <= target
-          content_off = @content_off
-          indent = @line_indent
-          head = @head_comment
-          line_end = @content_end
-          limit = if offset == content_off && indent < CONTINUATION_INDENT && !@blank
-                    nil
-                  else
-                    leaf_limit(line_end, content_off, head, offset)
-                  end
-          @cache = [target, limit, content_off, indent, head, line_end]
-          limit
+          fast_forward(@scan_line_start) if @containers.empty? && @html.nil?
+          read_line while @pos <= @scan_line_start
+          return nil if offset == @off && @indent < CONTINUATION_INDENT
+
+          @leaf_column = @consumed
+          @limit = leaf_limit
         end
 
-        private
-
-        # The limit the cache already holds for a comment, {CodeBlocks::CommentLimits::CACHE_MISS} when it holds none
+        # Check whether a comment in the leaf block of the kept limit starts its own line
         #
         # @param offset [Integer] byte offset of the comment's `<!--`
-        # @return [Integer, nil, Object] the cached limit, or the miss mark
-        def cached_limit(offset)
-          cache = @cache
-          return CACHE_MISS unless cache
-          return limit_in_cache(cache, offset) if offset.between?(cache[0], cache[5])
-
-          target = (@text.byterindex("\n", offset) || -1) + 1
-          return cache[1] if cache[1] && target > cache[0] && target < cache[1]
-
-          CACHE_MISS
+        # @return [Boolean] true when only indentation and blockquote markers precede it
+        def own_line?(offset)
+          prefix = @text.byteslice(@scan_line_start, offset - @scan_line_start)
+          prefix.match?(/\A[ >]*\z/) && prefix.size - @leaf_column < CONTINUATION_INDENT
         end
 
-        # The cached limit of a comment line, see {#comment_limit}
+        # The end of the leaf block holding the line just read, reading forward until that leaf closes
         #
-        # @param cache [Array] the cached line start, limit, content offset, indent, head flag and line end
-        # @param offset [Integer] byte offset of the comment's `<!--`
-        # @return [Integer, nil] the limit for that comment
-        def limit_in_cache(cache, offset)
-          return cache[1] if offset == cache[2]
-
-          cache[4] ? cache[5] : cache[1]
-        end
-
-        # The end of the leaf block holding the comment, reading forward until that leaf closes
-        #
-        # @param line_end [Integer] byte offset of the end of the comment's line
-        # @param content_off [Integer] byte offset of the first content byte of the comment's line
-        # @param head [Boolean] whether the comment starts the content of its line
-        # @param offset [Integer] byte offset of the comment's `<!--`
         # @return [Integer] the limit
-        def leaf_limit(line_end, content_off, head, offset)
+        def leaf_limit
           leaf = @leaf_id
-          limit = @leaf_end
-          while leaf && @pos < @text.bytesize
-            fast_run_to_stop if @paragraph && @containers.empty? && @html.nil?
+          return @pos unless leaf
+
+          while @pos < @text.bytesize
+            fast_run_to_stop if @paragraph && @containers.empty?
             break if @pos >= @text.bytesize
 
             read_line
-            break if @leaf_id != leaf
-
-            limit = @leaf_end
+            return @leaf_closed_at if @leaf_id != leaf
           end
-          limit = @text.bytesize if leaf && @leaf_id == leaf
-          limit = @leaf_closed_at if leaf && @leaf_id != leaf
-          head && offset > content_off ? line_end : limit
+          @text.bytesize
         end
 
         # Skip lines that only continue the paragraph, without reading them, up to the comment's line
@@ -548,12 +539,10 @@ module LlmDocsBuilder
         # @param stop [Integer] byte offset of the line after the run
         # @return [void]
         def apply_boring_run(stop)
-          last_end = end_before(stop)
           unless @paragraph
             @paragraph = true
-            open_leaf(@pos)
+            open_leaf
           end
-          join_leaf(last_end)
           @pos = stop
         end
 
@@ -566,18 +555,6 @@ module LlmDocsBuilder
         def fast_run_to_stop
           stop = next_stop(@pos)
           apply_boring_run(stop.nil? ? @text.bytesize : stop) if stop.nil? || stop > @pos
-        end
-
-        # The content end of the line that ends just before a line start, or of the content's last line
-        #
-        # @param stop [Integer] byte offset of the line after that line, or of the content's end
-        # @return [Integer] the content end
-        def end_before(stop)
-          return stop if stop >= @text.bytesize && @text.getbyte(stop - 1) != LINE_FEED_BYTE
-
-          limit = stop - 1
-          limit -= 1 if limit.positive? && @text.getbyte(limit - 1) == CARRIAGE_BYTE
-          limit
         end
       end
 
@@ -611,15 +588,16 @@ module LlmDocsBuilder
           @next_leaf_id = 0
           @leaf_at_line_start = nil
           @leaf_closed_at = 0
-          @leaf_end = 0
           @line_start = 0
           @content_end = 0
-          @content_off = 0
-          @line_indent = 0
-          @head_comment = false
-          @cache = nil
+          @limit = 0
+          @leaf_column = 0
           @next_end = -1
           @plain_until = 0
+          @removed_until = 0
+          @chunk_end = 0
+          @chunk_stop = 0
+          @raw_html_start = nil
           @scan_line_start = 0
           @scan_line_end = -1
           @stop_from = nil
@@ -646,22 +624,10 @@ module LlmDocsBuilder
           return read_placeholder_line if placeholder_line?
 
           match_containers
-          return capture_line if continue_html
+          return if continue_html
 
           try_starts
-          return capture_line if @leaf_started
-
-          finish_line
-          capture_line
-        end
-
-        # Capture the line's content position for {#comment_limit}
-        #
-        # @return [void]
-        def capture_line
-          @content_off = @off
-          @line_indent = @indent
-          @head_comment = !@blank && @text.byteslice(@off, 4) == '<!--'
+          finish_line unless @leaf_started
         end
 
         # Check whether the line is a code block placeholder
@@ -679,17 +645,16 @@ module LlmDocsBuilder
         def read_placeholder_line
           @scanner.pos = @line_start
           code = @code_blocks[@scanner.check(CODE_BLOCK_LINE_PATTERN)[1].to_i]
-          stand_in = code[/\A[^\r\n]*/]
+          stand_in = code.to_s[/\A[^\r\n]*/]
           @scan = stand_in
           @scan_end = stand_in.bytesize
           match_containers
           if @html && !@missed
-            join_leaf(@pos)
             return
           end
           drop_missed
           close_paragraph
-          open_leaf(@pos)
+          open_leaf
           close_leaf(@pos)
           @leaf_started = true
         end
@@ -745,7 +710,7 @@ module LlmDocsBuilder
 
           drop_missed
           close_paragraph
-          open_leaf(@pos)
+          open_leaf
           close_leaf(@pos)
           @leaf_started = true
           :leaf
@@ -759,7 +724,7 @@ module LlmDocsBuilder
           if @paragraph && !@missed && @scanner.check(SETEXT_UNDERLINE_PATTERN)
             drop_missed
             close_paragraph
-            open_leaf(@pos)
+            open_leaf
             close_leaf(@pos)
             @leaf_started = true
             return :leaf
@@ -767,7 +732,7 @@ module LlmDocsBuilder
           if @scanner.check(THEMATIC_BREAK_PATTERN)
             drop_missed
             close_paragraph
-            open_leaf(@pos)
+            open_leaf
             close_leaf(@pos)
             @leaf_started = true
             return :leaf
@@ -810,28 +775,24 @@ module LlmDocsBuilder
           @containers.slice!(@matched..)
           @filled.slice!(@matched..)
           @missed = false
-          @started = true
         end
 
         # Place the line in the paragraph it continues or starts, after no start matched
         #
         # @return [void]
         def finish_line
-          if @missed && !@started && @paragraph && !@blank
-            join_leaf(@pos)
-            return
-          end
+          return if @missed && @paragraph && !@blank
+
           drop_missed
           if @blank
             close_paragraph
-          elsif @paragraph
-            join_leaf(@pos)
-          elsif @indent >= CONTINUATION_INDENT
-            open_leaf(@pos)
-            close_leaf(@pos)
-          else
-            @paragraph = true
-            open_leaf(@pos)
+          elsif !@paragraph
+            open_leaf
+            if @indent >= CONTINUATION_INDENT
+              close_leaf(@pos)
+            else
+              @paragraph = true
+            end
           end
         end
 
@@ -847,20 +808,10 @@ module LlmDocsBuilder
 
         # Start a new leaf at the line start
         #
-        # @param line_end [Integer] byte offset just after the line
         # @return [void]
-        def open_leaf(line_end)
+        def open_leaf
           @leaf_id = @next_leaf_id
           @next_leaf_id += 1
-          @leaf_end = line_end
-        end
-
-        # Extend the open leaf to the end of the line
-        #
-        # @param line_end [Integer] byte offset just after the line
-        # @return [void]
-        def join_leaf(line_end)
-          @leaf_end = line_end
         end
 
         # End the open leaf at a byte offset
@@ -870,7 +821,6 @@ module LlmDocsBuilder
         def close_leaf(offset)
           @leaf_closed_at = offset if @leaf_id == @leaf_at_line_start
           @leaf_id = nil
-          @leaf_end = offset
         end
       end
 
@@ -882,8 +832,8 @@ module LlmDocsBuilder
         :HTML_TYPE1_CLOSER_PATTERN, :TYPE7_ATTR_PATTERN, :TYPE7_LINE_PATTERN, :THEMATIC_BREAK_PATTERN,
         :SETEXT_UNDERLINE_PATTERN, :MAYBE_SPECIAL_BYTES, :QUOTE_BYTE, :SPACE_BYTE, :LINE_FEED_BYTE,
         :CARRIAGE_BYTE, :LT_BYTE, :BANG_BYTE, :QUESTION_BYTE, :HASH_BYTE, :TAB_BYTE, :CONTINUATION_INDENT,
-        :TAB_STOP, :FAST_STOP_BODY_PATTERN, :FAST_STOP_PATTERN, :FAST_STOP_LINE_PATTERN, :HtmlBlocks, :LineMatching,
-        :CommentLimits, :BlockState
+        :TAB_STOP, :FAST_STOP_BODY_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
+        :FAST_STOP_LINE_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
 
       private
 
