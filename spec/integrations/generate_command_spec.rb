@@ -14,9 +14,9 @@ RSpec.describe 'generate command' do
     [stdout, stderr, status]
   end
 
-  def run_cli_in(dir, *args)
+  def run_cli_in(dir, *args, env: {})
     cmd = "bundle exec #{cli_path} #{args.join(' ')}"
-    env = { 'BUNDLE_GEMFILE' => File.expand_path('../../Gemfile', __dir__) }
+    env = { 'BUNDLE_GEMFILE' => File.expand_path('../../Gemfile', __dir__) }.merge(env)
     stdout, stderr, status = Open3.capture3(env, cmd, chdir: dir)
     [stdout, stderr, status]
   end
@@ -758,5 +758,40 @@ RSpec.describe 'generate command' do
 
     expect(status.success?).to be true
     expect(File.read(File.join(temp_dir, 'kept-llms.txt'))).to eq(File.read(File.join(temp_dir, 'llms.txt')))
+  end
+
+  it 'lists non-ASCII front matter values next to other pages when the default encoding is not UTF-8' do
+    FileUtils.mkdir_p(File.join(temp_dir, 'docs'))
+    File.binwrite(File.join(temp_dir, 'docs', 'README.md'), <<~'MD'.encode('ISO-8859-1'))
+      ---
+      title: Café
+      description: "Présenté \u2014 déjà"
+      ---
+    MD
+    File.binwrite(File.join(temp_dir, 'docs', 'guide.md'), <<~MD.encode('ISO-8859-1'))
+      # Présentation
+
+      Été.
+    MD
+    File.write(File.join(temp_dir, 'config.yml'), <<~YAML)
+      docs: ./docs
+      output: llms.txt
+    YAML
+
+    _, _stderr, status = run_cli_in(
+      temp_dir, 'generate', '--config', 'config.yml', env: { 'RUBYOPT' => '-EISO-8859-1' }
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(File.join(temp_dir, 'llms.txt'), encoding: 'ISO-8859-1:UTF-8')).to eq(<<~MD)
+      # Café
+
+      > Présenté ? déjà
+
+      ## Documentation
+
+      - [Café](README.md): Présenté ? déjà
+      - [Présentation](guide.md): Été.
+    MD
   end
 end

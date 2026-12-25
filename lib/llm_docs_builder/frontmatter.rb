@@ -7,7 +7,8 @@ module LlmDocsBuilder
   #
   # Reads the top-level `title` and `description` keys of a YAML front matter mapping and gives the content without
   # the block. An empty, comments-only or invalid block is dropped without being read. A block whose YAML is a scalar
-  # or a list, or whose opening line a blank line follows, is left in the content.
+  # or a list is left in the content. With a blank line after its opening line, a block is front matter only when it
+  # gives a usable `title` or `description`; any other is left in the content.
   #
   # @api private
   class Frontmatter
@@ -23,7 +24,7 @@ module LlmDocsBuilder
     # Closing `---` line of a YAML block, searched from after the opening line
     YAML_CLOSE_PATTERN = /^---\s*$/
 
-    # A blank line right after the opening `---`, which makes that line a thematic break
+    # A blank line right after the opening `---`, which can make that line a thematic break
     OPEN_BLANK_PATTERN = /\A---[ \t]*\r?\n[ \t]*\r?\n/
 
     # Plain YAML scalars that mean no value
@@ -76,15 +77,28 @@ module LlmDocsBuilder
 
       found = parse(content[opening.end(0)...block.begin(0)])
       if found&.root == :map
-        @title = found.keys['title']
-        @description = found.keys['description']
-        @body = block.post_match
-      elsif (found.nil? || found.root.nil?) && !content.match?(OPEN_BLANK_PATTERN)
-        @body = block.post_match
+        @title = encode(found.keys['title'], content.encoding)
+        @description = encode(found.keys['description'], content.encoding)
+      elsif found&.root
+        return
       end
+
+      # YAML reads page text after a thematic break, such as `# Project` and `Status: beta`, as a comment and a mapping
+      return if !@title && !@description && content.match?(OPEN_BLANK_PATTERN)
+
+      @body = block.post_match
     end
 
     private
+
+    # Converts a value to the page's encoding, as Psych returns UTF-8 whatever the encoding of its input
+    #
+    # @param value [String, nil] value read from the front matter
+    # @param encoding [Encoding] encoding of the page content
+    # @return [String, nil] value with `?` for each character the encoding does not have
+    def encode(value, encoding)
+      value&.encode(encoding, undef: :replace)
+    end
 
     # Parses front matter text for the root kind and the two keys, building no objects
     #

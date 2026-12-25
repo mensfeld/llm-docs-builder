@@ -437,6 +437,48 @@ RSpec.describe LlmDocsBuilder::Generator do
       expect(entry_for(content)).to eq('- [Title](file.md): ---')
     end
 
+    it 'keeps a block with a blank line after an opening line with trailing spaces' do
+      content = "---  \n\n---\n\n# Title\n\nText."
+
+      expect(entry_for(content)).to eq('- [Title](file.md): ---')
+    end
+
+    it 'keeps page text between thematic breaks that parses as a mapping' do
+      content = "---\n\n# Project\n\nStatus: beta\n\n---\n\n# Install\n\nIntro text."
+
+      expect(entry_for(content)).to eq('- [Project](file.md): ---')
+    end
+
+    it 'keeps a mapping after a blank line whose title is blank' do
+      content = "---\n\n# Project\n\ntitle:\n\n---\n\nIntro text."
+
+      expect(entry_for(content)).to eq('- [Project](file.md): ---')
+    end
+
+    it 'reads a title after a blank line' do
+      content = "---\n\ntitle: FM Title\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [FM Title](file.md): Body.')
+    end
+
+    it 'reads a description after a blank line' do
+      content = "---\n\n# draft: true\ndescription: FM description\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [H1](file.md): FM description')
+    end
+
+    it 'strips a mapping without a title or description' do
+      content = "---\nlayout: page\n---\n\n# Title\n\nText."
+
+      expect(entry_for(content)).to eq('- [Title](file.md): Text.')
+    end
+
+    it 'keeps a block that opens with a four-dash line' do
+      content = "----\ntitle: X\n---\n\n# Title\n\nBody."
+
+      expect(entry_for(content)).to eq('- [Title](file.md): ---- title: X ---')
+    end
+
     it 'keeps a block whose YAML root is a scalar' do
       content = "---\njust text\n---\n\n# Title\n\nBody."
 
@@ -479,6 +521,12 @@ RSpec.describe LlmDocsBuilder::Generator do
       expect(entry_for(content)).to eq('- [H1](file.md): Body.')
     end
 
+    it 'falls back on capitalized plain null values' do
+      content = "---\ntitle: Null\ndescription: NULL\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [H1](file.md): Body.')
+    end
+
     it 'falls back on an empty or blank value' do
       content = "---\ntitle:\ndescription: \"  \"\n---\n\n# H1\n\nBody."
 
@@ -517,6 +565,12 @@ RSpec.describe LlmDocsBuilder::Generator do
 
     it 'squishes a folded title to one line' do
       content = "---\ntitle: >\n  two\n  words\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [two words](file.md): Body.')
+    end
+
+    it 'squishes a literal title to one line' do
+      content = "---\ntitle: |\n  two\n  words\n---\n\n# H1\n\nBody."
 
       expect(entry_for(content)).to eq('- [two words](file.md): Body.')
     end
