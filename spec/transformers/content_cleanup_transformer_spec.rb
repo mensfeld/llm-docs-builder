@@ -1249,6 +1249,72 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("<pre>\nx  W2\n</pre>")
       end
 
+      {
+        'a tag named in inline code' => "Use `<script>`.\n\n",
+        'a tag named in a text line' => "Use the <pre> tag.\n\n",
+        'a processing instruction named in a text line' => "Start with <?php here.\n\n",
+        'a declaration named in a text line' => "Start with <!DOCTYPE here.\n\n"
+      }.each do |name, intro|
+        it "removes an own-line comment with a hidden closer after #{name}" do
+          content = "#{intro}<!-- a\n\n```html\n<!-- b -->\n```\n\nc\n-->\n\nd\n"
+
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq("#{intro}\n\nd\n")
+        end
+      end
+
+      {
+        'in an HTML block with code without a closer' => [
+          "<pre>\n<!-- a\n\n    code\n\n--> b\n</pre>\n", "<pre>\n b\n</pre>\n"
+        ],
+        'in a type 6 block past an earlier hidden closer' => [
+          "<div>\nx <!-- a\n>     --> p\ny <!-- b\nz --> c\n", "<div>\nx <!-- a\n>     --> p\ny  c\n"
+        ],
+        'before a hidden closer that a type 6 block after an empty item holds' => [
+          "- \n<div>\nx <!-- a\n  -->\n  ```\n  y --> z\n", "- \n<div>\nx \n  ```\n  y --> z\n"
+        ],
+        'in an HTML block past an earlier hidden closer' => [
+          "<pre>\nx <!-- a\n\n    b --> p\n\ny <!-- c\nz --> d\n</pre>\n",
+          "<pre>\nx <!-- a\n\n    b --> p\n\ny  d\n</pre>\n"
+        ],
+        'past a hidden closer in a type 6 block after a named tag' => [
+          "Use `<pre>`.\n\n<div>\n<!-- a\n\n```\n--> b\n```\n--> c\n", "Use `<pre>`.\n\n<div>\n c\n"
+        ],
+        'past a hidden closer in a type 6 block of an item after an earlier comment in it' => [
+          "Use `<pre>`.\n\n- <div>\n  x <!-- a\n  b -->\n  <!-- c\n  ```\n  y --> z\n  ```\n  --> d\n",
+          "Use `<pre>`.\n\n- <div>\n  x \n   d\n"
+        ],
+        'past a hidden closer in a type 6 block that names a tag after a closed pre block' => [
+          "<pre>\nw <!-- a\nb -->\n</pre>\n\n<div>\n<pre>\nx <!-- a\ny -->\n<!-- c\n\n```\n--> h\n```\n\n--> d\n",
+          "<pre>\nw \n</pre>\n\n<div>\n<pre>\nx \n d\n"
+        ],
+        'past a hidden closer after an item with a pre block' => [
+          "- <pre>\n  x <!-- a\n  b -->\n<!-- c\n```\n--> h\n```\n--> d\n", "- <pre>\n  x \n d\n"
+        ]
+      }.each do |name, (content, expected)|
+        it "removes a comment closed #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(expected)
+        end
+      end
+
+      {
+        'an HTML block that the comment line closes' => ["<pre>\n<!-- a </pre>\n"],
+        'a CDATA block' => ["<![CDATA[\n<!-- a\n"],
+        'a CDATA block after an earlier comment in it' => ["<![CDATA[\nx ", "<!-- a\ny -->", "\n<!-- b\n"],
+        'a pre block of an item after an earlier comment in it' => ["- <pre>\n  x ", "<!-- a\n  y -->", "\n  <!-- b\n"]
+      }.each do |name, (before, removed, after)|
+        it "keeps an own-line comment with a hidden closer in #{name} as text" do
+          hidden = "#{after}\n```\n--> c\n```\n--> d\n"
+
+          result = transformer.transform("#{before}#{removed}#{hidden}", remove_comments: true)
+
+          expect(result).to eq("#{before}#{hidden}")
+        end
+      end
+
       it 'removes an own-line comment whose closer is hidden in code after an empty line' do
         result = transformer.transform("<!-- a\n\n    b --> W1\n\n<!-- c --> W2\n", remove_comments: true)
 

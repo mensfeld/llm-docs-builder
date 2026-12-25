@@ -438,7 +438,7 @@ module LlmDocsBuilder
           if comment_closes?(start)
             if raw_html_open?(@scan_line_start)
               hole = code_hole(start)
-              return nil if hole && hole < @next_end
+              return nil if hole && hole < @next_end && in_raw_html?(start)
             end
           else
             limit = comment_limit(start)
@@ -462,6 +462,7 @@ module LlmDocsBuilder
         def start_limits
           @limit = 0
           @html_column = nil
+          @limit_in_raw_html = false
           @next_end = -1
           @plain_until = 0
           @removed_until = 0
@@ -599,6 +600,7 @@ module LlmDocsBuilder
 
           @limit = @html_end
           @html_column = 0
+          @limit_in_raw_html = false
         end
 
         # The first code block placeholder at or after a byte offset whose code holds a `-->`, cached: the
@@ -791,9 +793,7 @@ module LlmDocsBuilder
             return @limit == @html_end ? html_hole : @limit
           end
 
-          skip_closed_blocks
-          fast_forward(@scan_line_start) if @containers.empty? && @html.nil?
-          read_line while @pos <= @scan_line_start
+          read_comment_line
           if offset == @off && @indent < CONTINUATION_INDENT
             return nil unless @text.byteslice(@line_start, offset - @line_start).match?(/[-+*\d]/)
 
@@ -803,7 +803,31 @@ module LlmDocsBuilder
           end
 
           @html_column = @html && @consumed
+          @limit_in_raw_html = @html && @html.first < 6
           @limit = leaf_limit
+        end
+
+        # Bring the block pass past the comment's line
+        #
+        # @return [void]
+        def read_comment_line
+          skip_closed_blocks
+          fast_forward(@scan_line_start) if @containers.empty? && @html.nil?
+          read_line while @pos <= @scan_line_start
+        end
+
+        # Whether an HTML block that empty lines do not end holds the line of a comment that starts its own line
+        #
+        # {#raw_html_open?} only says that one may be open, as a tag named in a text line opens none. Outside of
+        # every HTML block the comment opens a block of its own.
+        #
+        # @param start [Integer] byte offset of the comment's `<!--`
+        # @return [Boolean] true when one does
+        def in_raw_html?(start)
+          return @limit_in_raw_html if start < @limit
+
+          read_comment_line
+          !@leaf_started && (@html.nil? || @html.first < 6)
         end
 
         # Check whether a comment in the leaf block of the kept limit starts its own line
