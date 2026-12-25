@@ -117,9 +117,13 @@ module LlmDocsBuilder
       # A line with nothing but whitespace and the break before it
       BLANK_OR_SPACES_LINE_PATTERN = /\n[ \t]*\r?\n/
 
+      # Whitespace and markers before the first text of a line
+      LINE_PREFIX_PATTERN = /[ \t>\-+*\d.)]*+/
+
       # A `<` that can open an HTML block, with only whitespace and markers before it on its line
       LEADING_TAG_PATTERN =
-        /[ \t>\-+*\d.)]*+(?:<(?:[!?]|#{HTML_TYPE1_PATTERN}|#{HTML_TAG_BLOCK_START_PATTERN})|#{TYPE7_LINE_PATTERN})/
+        /#{LINE_PREFIX_PATTERN}\
+(?:<(?:[!?]|#{HTML_TYPE1_PATTERN}|#{HTML_TAG_BLOCK_START_PATTERN})|#{TYPE7_LINE_PATTERN})/
 
       # The same after a line break
       LEADING_TAG_LINE_PATTERN = /\n#{LEADING_TAG_PATTERN}/
@@ -482,6 +486,8 @@ module LlmDocsBuilder
           @raw_html_start = nil
           @raw_html_ends = {}
           @last_raw_html_end = -1
+          @prefix_end = -1
+          @prefix_line_end = -1
           line_end = @text.byteindex("\n") || 0
           crlf = line_end.positive? && @text.getbyte(line_end - 1) == CARRIAGE_BYTE
           @blank_line = crlf ? BLANK_LINE_PATTERN : "\n\n"
@@ -719,10 +725,10 @@ module LlmDocsBuilder
         #
         # @param opener [Integer] byte offset of the opener's `<`
         # @return [Integer] byte offset of the closer, the content's end when there is none, or the offset
-        #   itself when it is no opener
+        #   itself when it is no opener, as after text on its line
         def raw_html_end(opener)
           @scanner.pos = opener
-          return opener unless @scanner.match?(RAW_HTML_OPENER_PATTERN)
+          return opener unless @scanner.match?(RAW_HTML_OPENER_PATTERN) && opener == line_prefix_end(opener)
 
           closer = case @text.getbyte(opener + 1)
                    when QUESTION_BYTE then '?>'
@@ -735,6 +741,19 @@ module LlmDocsBuilder
           found = @text.byteindex(closer, opener + 1) || @text.bytesize
           @last_raw_html_end = found if found > @last_raw_html_end
           @raw_html_ends[closer] = found
+        end
+
+        # The end of the whitespace and markers that start the line of a byte offset, found once per line
+        #
+        # @param offset [Integer] byte offset in the line, never before that of the last call
+        # @return [Integer] byte offset of the line's first text
+        def line_prefix_end(offset)
+          return @prefix_end if offset <= @prefix_line_end
+
+          line_start = (@text.byterindex("\n", offset) || -1) + 1
+          @prefix_line_end = @text.byteindex("\n", offset) || @text.bytesize
+          @scanner.pos = line_start
+          @prefix_end = line_start + @scanner.match?(LINE_PREFIX_PATTERN)
         end
 
         # Continue the block pass at a line start, with nothing open
@@ -818,7 +837,7 @@ module LlmDocsBuilder
 
         # Whether an HTML block that empty lines do not end holds the line of a comment that starts its own line
         #
-        # {#raw_html_open?} only says that one may be open, as a tag named in a text line opens none. Outside of
+        # {#raw_html_open?} only says that one may be open, as leaving a container ends the block in it. Outside of
         # every HTML block the comment opens a block of its own.
         #
         # @param start [Integer] byte offset of the comment's `<!--`
@@ -1194,7 +1213,7 @@ module LlmDocsBuilder
         :FAST_STOP_BODY_PATTERN, :TEXT_START_PATTERN, :MARKER_TEXT_LINE_PATTERN, :TEXT_RUN_PATTERN,
         :QUOTED_TEXT_RUN_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
         :FAST_STOP_LINE_PATTERN, :QUOTED_COMMENT_LINE_PATTERN, :ITEM_COMMENT_PATTERN, :HTML_BLOCK_CHUNK_PATTERN,
-        :BLANK_OR_SPACES_LINE_PATTERN, :LEADING_TAG_PATTERN, :LEADING_TAG_LINE_PATTERN,
+        :BLANK_OR_SPACES_LINE_PATTERN, :LINE_PREFIX_PATTERN, :LEADING_TAG_PATTERN, :LEADING_TAG_LINE_PATTERN,
         :INDENTED_TEXT_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
 
       private

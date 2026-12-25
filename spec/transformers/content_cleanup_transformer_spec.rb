@@ -656,7 +656,8 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'one with an empty line far above it' => [
           "<!-- a\n\nb -->\n\n#{marker_lines}\n- x <!-- c\n  d -->",
           "<!-- a\n\nb -->\n\n#{marker_lines}\n- <b>\n  x <!-- c\n  d -->"
-        ]
+        ],
+        'a tag named in a text line' => ["Use pre.\n\n- x <!-- a\n  b -->", "Use the <pre> tag.\n\n- x <!-- a\n  b -->"]
       }.each do |name, comments|
         it "does not read the page before a paragraph for its comment after #{name}" do
           times = comments.map do |comment|
@@ -670,6 +671,19 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
           expect(times[1] / times[0]).to be < 8
         end
+      end
+
+      it 'scans many tags named on one line before a comment in linear time' do
+        times = [8000, 32_000].map do |count|
+          content = "#{'x <pre> ' * count}\n\ny <!-- a\nb --> c\n"
+          Array.new(3) do
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            transformer.transform(content, remove_comments: true)
+            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+          end.min
+        end
+
+        expect(times[1] / times[0]).to be < 8
       end
 
       it 'scans many comments on one line in linear time' do
@@ -1253,7 +1267,8 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'a tag named in inline code' => "Use `<script>`.\n\n",
         'a tag named in a text line' => "Use the <pre> tag.\n\n",
         'a processing instruction named in a text line' => "Start with <?php here.\n\n",
-        'a declaration named in a text line' => "Start with <!DOCTYPE here.\n\n"
+        'a declaration named in a text line' => "Start with <!DOCTYPE here.\n\n",
+        'a pre block that ends with its quote' => "> <pre>\n\n"
       }.each do |name, intro|
         it "removes an own-line comment with a hidden closer after #{name}" do
           content = "#{intro}<!-- a\n\n```html\n<!-- b -->\n```\n\nc\n-->\n\nd\n"
@@ -1278,12 +1293,12 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           "<pre>\nx <!-- a\n\n    b --> p\n\ny <!-- c\nz --> d\n</pre>\n",
           "<pre>\nx <!-- a\n\n    b --> p\n\ny  d\n</pre>\n"
         ],
-        'past a hidden closer in a type 6 block after a named tag' => [
-          "Use `<pre>`.\n\n<div>\n<!-- a\n\n```\n--> b\n```\n--> c\n", "Use `<pre>`.\n\n<div>\n c\n"
+        'past a hidden closer in a type 6 block after a pre block that ends with its quote' => [
+          "> <pre>\n\n<div>\n<!-- a\n\n```\n--> b\n```\n--> c\n", "> <pre>\n\n<div>\n c\n"
         ],
         'past a hidden closer in a type 6 block of an item after an earlier comment in it' => [
-          "Use `<pre>`.\n\n- <div>\n  x <!-- a\n  b -->\n  <!-- c\n  ```\n  y --> z\n  ```\n  --> d\n",
-          "Use `<pre>`.\n\n- <div>\n  x \n   d\n"
+          "> <pre>\n\n- <div>\n  x <!-- a\n  b -->\n  <!-- c\n  ```\n  y --> z\n  ```\n  --> d\n",
+          "> <pre>\n\n- <div>\n  x \n   d\n"
         ],
         'past a hidden closer in a type 6 block that names a tag after a closed pre block' => [
           "<pre>\nw <!-- a\nb -->\n</pre>\n\n<div>\n<pre>\nx <!-- a\ny -->\n<!-- c\n\n```\n--> h\n```\n\n--> d\n",
@@ -1303,6 +1318,9 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       {
         'an HTML block that the comment line closes' => ["<pre>\n<!-- a </pre>\n"],
         'a CDATA block' => ["<![CDATA[\n<!-- a\n"],
+        'a pre block after a tag named in a text line' => ["Use the <pre> tag.\n\n<pre>\n<!-- a\n"],
+        'a script block of an ordered item' => ["1) <script>\n   <!-- a\n"],
+        'a pre block of a bullet item' => ["- <pre>\n  <!-- a\n"],
         'a CDATA block after an earlier comment in it' => ["<![CDATA[\nx ", "<!-- a\ny -->", "\n<!-- b\n"],
         'a pre block of an item after an earlier comment in it' => ["- <pre>\n  x ", "<!-- a\n  y -->", "\n  <!-- b\n"]
       }.each do |name, (before, removed, after)|
