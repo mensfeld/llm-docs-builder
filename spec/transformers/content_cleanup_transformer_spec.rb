@@ -1331,6 +1331,14 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("\n    t <!-- b\nW1 --> c\n")
       end
 
+      it 'removes a comment after two comment blocks with empty lines, the first with a list marker in it' do
+        content = "<!-- a\n\n- x -->\n  <!-- b\n\n  y -->\n  z <!-- c\n     # d --> e\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("\n  \n  z  e\n")
+      end
+
       it 'keeps a comment indented five spaces in an HTML block after an earlier comment in it as text' do
         result = transformer.transform("</div>\nx <!-- a\n2. b -->\n     <!-- c\n\n--> d\n", remove_comments: true)
 
