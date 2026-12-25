@@ -23,7 +23,8 @@ RSpec.describe 'content encoding over --url' do
     [stdout, stderr, status]
   end
 
-  # Serve one fixed response on a loopback port, to any number of requests, and return its URL
+  # Serve one fixed response on a loopback port, to any number of requests, and return its URL;
+  # content_type may be an array to send one Content-Type header line per entry
   def serve(content_type, body, status: '200 OK')
     server = TCPServer.new('127.0.0.1', 0)
     thread = Thread.new do
@@ -35,7 +36,7 @@ RSpec.describe 'content encoding over --url' do
             break if line.nil? || line.strip.empty?
           end
           headers = ["HTTP/1.1 #{status}\r\n"]
-          headers << "Content-Type: #{content_type}\r\n" if content_type
+          Array(content_type).each { |type| headers << "Content-Type: #{type}\r\n" }
           headers << "Content-Length: #{body.bytesize}\r\n" if body
           client.print(*headers, "Connection: close\r\n", "\r\n", body.to_s)
         ensure
@@ -346,6 +347,19 @@ RSpec.describe 'content encoding over --url' do
     it 'converts .html URLs in content whose header repeats the charset parameter and the last one decodes the body' do
       url = serve(
         'text/markdown; charset=iso-8859-1; charset=utf-8',
+        "# Page\n\nCafé https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
+      )
+
+      stdout, _stderr, status = run_cli('transform', '--url', url, '--config', transform_config)
+
+      expect(status.exitstatus).to eq(0)
+      expect(stdout).to include('https://e.com/a.md', 'Café')
+      expect(stdout).not_to include('CafÃ©')
+    end
+
+    it 'converts .html URLs in content served with the Content-Type header sent twice' do
+      url = serve(
+        ['text/markdown; charset=iso-8859-1', 'text/markdown; charset=utf-8'],
         "# Page\n\nCafé https://e.com/a.html\n".dup.force_encoding(Encoding::BINARY)
       )
 

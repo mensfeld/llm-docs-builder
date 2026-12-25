@@ -747,7 +747,28 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       expect(result.encoding).to eq(Encoding::ISO_8859_1)
     end
 
-    it 'ignores a charset inside a quoted parameter value' do
+    it 'uses the charset of the last Content-Type header when the header is sent twice' do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:use_ssl=)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+
+      # Net::HTTP joins the two header fields; the charset of the last one wins
+      body = '<html><head><p>Café</p></html>'.dup.force_encoding(Encoding::BINARY)
+      response = Net::HTTPSuccess.new('1.1', '200', 'OK')
+      response.add_field('content-type', 'text/html; charset=iso-8859-1')
+      response.add_field('content-type', 'text/html; charset=utf-8')
+      allow(response).to receive(:body).and_return(body)
+      allow(http).to receive(:request).and_return(response)
+
+      fetcher = described_class.new(user_agent: user_agent, validate_encoding: true)
+      result = fetcher.fetch('https://example.com/page.html')
+
+      expect(result.encoding).to eq(Encoding::UTF_8)
+    end
+
+    it 'uses the charset after a quoted parameter value that contains one' do
       http = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http)
       allow(http).to receive(:use_ssl=)
