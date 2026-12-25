@@ -43,6 +43,35 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
         expect(result).to eq(content)
       end
+
+      it 'removes a thematic-break block' do
+        content = <<~MD
+          ---
+
+          # Title
+
+          Text
+          ---
+        MD
+
+        result = transformer.transform(content, remove_frontmatter: true)
+
+        expect(result).to eq('')
+      end
+
+      it 'removes an invalid YAML block' do
+        content = <<~MD
+          ---
+          title: Foo: bar
+          ---
+
+          # Content
+        MD
+
+        result = transformer.transform(content, remove_frontmatter: true)
+
+        expect(result).to eq("\n# Content\n")
+      end
     end
 
     context 'with remove_comments option' do
