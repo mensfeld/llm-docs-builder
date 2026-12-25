@@ -1051,7 +1051,10 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           "> <details><!-- a\n> <!-- b\n   W0 --> W1",
         'a list item not starting at 1 that starts with a comment after a quote' =>
           "x <!-- a\n> b\n\n10. <!-- z\n--> c\n",
-        'a list item that starts with an unclosed comment' => "- <!-- TODO\n- W1"
+        'a list item that starts with an unclosed comment' => "- <!-- TODO\n- W1",
+        'a comment in an item whose closer line is not indented to the item text' => "- <!-- a\n b --> c",
+        'a comment in an item with a fenced code block hiding its closer' =>
+          "- <!-- a\n  ```\n  code --> x\n  ```\n  --> y"
       }.each do |name, content|
         it "keeps an unclosed inline comment in #{name} as text" do
           result = transformer.transform(content, remove_comments: true)
@@ -1061,6 +1064,8 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       end
 
       {
+        'an item whose first line starts the comment and whose indented line holds the closer' =>
+          ["- <!-- note\n  more\n  -->\n  Text", "- \n  Text"],
         'an HTML block that closes a list at its first end' =>
           ["<div>\nx <!-- a\n- W1\n--> c\n</div>\n\nBig!news\n", "<div>\nx  c\n</div>\n\nBig!news\n"],
         'a details block inside a list item' => ["- <details><!--\n  - W1\n  --></details>\n",

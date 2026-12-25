@@ -107,6 +107,10 @@ module LlmDocsBuilder
       # or more spaces after the marker are indented code
       QUOTED_COMMENT_LINE_PATTERN = / {0,3}> {0,4}<!--/
 
+      # A comment that starts an unindented bullet item, its lines indented to the item's text or empty, with no
+      # placeholder in it
+      ITEM_COMMENT_PATTERN = /[-+*] <!--(?:(?!-->)[^\n\u0000])*+(?:\n(?:  (?:(?!-->)[^\n\u0000])*+|(?=\r?\n)))*+-->/
+
       # A type 6 HTML block at the start of a chunk: only a blank line ends it
       HTML_BLOCK_CHUNK_PATTERN = /<#{HTML_TAG_BLOCK_START_PATTERN}/
 
@@ -432,9 +436,9 @@ module LlmDocsBuilder
 
           track_comment_line(start)
           if comment_closes?(start)
-            if @hole < @text.bytesize
+            if raw_html_open?(@scan_line_start)
               hole = code_hole(start)
-              return nil if hole && hole < @next_end && raw_html_open?(@scan_line_start)
+              return nil if hole && hole < @next_end
             end
           else
             limit = comment_limit(start)
@@ -498,6 +502,7 @@ module LlmDocsBuilder
           enter_chunk if @scan_line_start >= @chunk_end
           return @next_end < html_hole if @scan_line_start < @html_end
           return true if start == @first_tag && quoted_own_line?
+          return true if @scan_line_start.between?(@removed_until, @first_tag) && item_comment_closes?
           return false unless @scan_line_start < @chunk_stop || paragraph_line?
 
           stop = next_stop(@scan_line_end)
@@ -506,6 +511,14 @@ module LlmDocsBuilder
           quoted = @text.getbyte(@scan_line_start) == QUOTE_BYTE
           @scanner.pos = @scan_line_end
           !@scanner.match?(quoted ? QUOTED_TEXT_RUN_PATTERN : TEXT_RUN_PATTERN).nil?
+        end
+
+        # Whether the comment starts an unindented bullet item and every line up to its `-->` stays in that item
+        #
+        # @return [Boolean] true when it does
+        def item_comment_closes?
+          @scanner.pos = @scan_line_start
+          !@scanner.match?(ITEM_COMMENT_PATTERN).nil?
         end
 
         # Whether only a blockquote marker and up to four spaces precede the comment on its line
@@ -877,7 +890,6 @@ module LlmDocsBuilder
           @content_end = 0
           @break_run_end = 0
           start_limits
-          @hole = code_blocks.any? { |code| code.to_s.include?('-->') } ? -1 : @text.bytesize
           reset_line
         end
 
@@ -1131,7 +1143,7 @@ module LlmDocsBuilder
         :QUESTION_BYTE, :BRACKET_BYTE, :HASH_BYTE, :TAB_BYTE, :PLACEHOLDER_BYTE, :CONTINUATION_INDENT, :TAB_STOP,
         :FAST_STOP_BODY_PATTERN, :TEXT_START_PATTERN, :MARKER_TEXT_LINE_PATTERN, :TEXT_RUN_PATTERN,
         :QUOTED_TEXT_RUN_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
-        :FAST_STOP_LINE_PATTERN, :QUOTED_COMMENT_LINE_PATTERN, :HTML_BLOCK_CHUNK_PATTERN,
+        :FAST_STOP_LINE_PATTERN, :QUOTED_COMMENT_LINE_PATTERN, :ITEM_COMMENT_PATTERN, :HTML_BLOCK_CHUNK_PATTERN,
         :BLANK_OR_SPACES_LINE_PATTERN, :LEADING_TAG_PATTERN, :LEADING_TAG_LINE_PATTERN,
         :INDENTED_TEXT_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
 
