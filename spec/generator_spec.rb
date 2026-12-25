@@ -467,6 +467,12 @@ RSpec.describe LlmDocsBuilder::Generator do
       expect(entry_for(content)).to eq('- [H1](file.md): FM description')
     end
 
+    it 'reads an escaped title key after a blank line' do
+      content = "---\n\n\"\\x74itle\": FM Title\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [FM Title](file.md): Body.')
+    end
+
     it 'strips a mapping without a title or description' do
       content = "---\nlayout: page\n---\n\n# Title\n\nText."
 

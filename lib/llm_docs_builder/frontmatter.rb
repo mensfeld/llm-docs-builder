@@ -30,8 +30,11 @@ module LlmDocsBuilder
     # Plain YAML scalars that mean no value
     NULL_VALUES = %w[~ null Null NULL].freeze
 
+    # Texts of which a block with a `title` or `description` key has at least one; an escaped key has a backslash
+    KEY_HINTS = ['title', 'description', '\\'].freeze
+
     private_constant :YAML_PATTERN, :TOML_PATTERN, :YAML_OPEN_PATTERN, :YAML_CLOSE_PATTERN,
-      :OPEN_BLANK_PATTERN, :NULL_VALUES
+      :OPEN_BLANK_PATTERN, :NULL_VALUES, :KEY_HINTS
 
     class << self
       # Remove YAML or TOML front matter from content
@@ -75,7 +78,12 @@ module LlmDocsBuilder
       block = content.match(YAML_CLOSE_PATTERN, opening.end(0))
       return unless block
 
-      found = parse(content[opening.end(0)...block.begin(0)])
+      text = content[opening.end(0)...block.begin(0)]
+      open_blank = content.match?(OPEN_BLANK_PATTERN)
+      # Parsing the page text after a thematic break as YAML is slow
+      return if open_blank && KEY_HINTS.none? { |hint| text.include?(hint) }
+
+      found = parse(text)
       if found&.root == :map
         @title = encode(found.keys['title'], content.encoding)
         @description = encode(found.keys['description'], content.encoding)
@@ -84,7 +92,7 @@ module LlmDocsBuilder
       end
 
       # YAML reads page text after a thematic break, such as `# Project` and `Status: beta`, as a comment and a mapping
-      return if !@title && !@description && content.match?(OPEN_BLANK_PATTERN)
+      return if !@title && !@description && open_blank
 
       @body = block.post_match
     end
