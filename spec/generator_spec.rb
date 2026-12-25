@@ -310,6 +310,209 @@ RSpec.describe LlmDocsBuilder::Generator do
     end
   end
 
+  describe 'front matter' do
+    def entry_for(content)
+      File.write(File.join(temp_dir, 'file.md'), content)
+
+      described_class.new(temp_dir).generate[/^- \[.*\]\(file\.md\).*$/, 0]
+    end
+
+    it 'uses the front matter title and description' do
+      content = "---\ntitle: FM Title\ndescription: FM description\n---\n\n# H1 Title\n\nBody text."
+
+      expect(entry_for(content)).to eq('- [FM Title](file.md): FM description')
+    end
+
+    it 'falls back to the H1 and the first paragraph when only the title is set' do
+      content = "---\ntitle: FM Title\n---\n\n# H1 Title\n\nBody text."
+
+      expect(entry_for(content)).to eq('- [FM Title](file.md): Body text.')
+    end
+
+    it 'falls back to the H1 and the first paragraph when only the description is set' do
+      content = "---\ndescription: FM description\n---\n\n# H1 Title\n\nBody text."
+
+      expect(entry_for(content)).to eq('- [H1 Title](file.md): FM description')
+    end
+
+    it 'falls back to the filename when the front matter has a title and the page has no H1' do
+      content = "---\ntitle: FM Title\n---\nSome text."
+
+      expect(entry_for(content)).to eq('- [FM Title](file.md): Some text.')
+    end
+
+    it 'falls back to the filename when the front matter has a description and the page has no H1' do
+      content = "---\ndescription: FM description\n---\nSome text."
+
+      expect(entry_for(content)).to eq('- [File](file.md): FM description')
+    end
+
+    it 'strips an empty block and reads no keys' do
+      content = "---\n---\n\n# Title\n\nText."
+
+      expect(entry_for(content)).to eq('- [Title](file.md): Text.')
+    end
+
+    it 'strips a comments-only block and reads no keys' do
+      content = "---\n# draft: true\n---\n\n# Title\n\nText."
+
+      expect(entry_for(content)).to eq('- [Title](file.md): Text.')
+    end
+
+    it 'strips an invalid YAML block and reads no keys' do
+      content = "---\ntitle: Foo: bar\n---\n\n# Title\n\nText."
+
+      expect(entry_for(content)).to eq('- [Title](file.md): Text.')
+    end
+
+    it 'keeps a thematic break and its title' do
+      content = "---\n\n# Title\n\nText.\n---"
+
+      expect(entry_for(content)).to eq('- [Title](file.md): ---')
+    end
+
+    it 'keeps a block with a blank line after the opening on a CRLF page' do
+      content = "---\r\n\r\n---\r\n\r\n# Title\r\n\r\nText.\r\n"
+
+      expect(entry_for(content)).to eq('- [Title](file.md): ---')
+    end
+
+    it 'keeps a block with a spaces-only line after the opening' do
+      content = "---\n \n---\n\n# Title\n\nText."
+
+      expect(entry_for(content)).to eq('- [Title](file.md): ---')
+    end
+
+    it 'keeps a block whose YAML root is a scalar' do
+      content = "---\njust text\n---\n\n# Title\n\nBody."
+
+      expect(entry_for(content)).to eq('- [Title](file.md): --- just text ---')
+    end
+
+    it 'keeps a block whose YAML root is a list' do
+      content = "---\n- a\n- b\n---\n\n# Title\n\nBody."
+
+      expect(entry_for(content)).to eq('- [Title](file.md): --- - a - b ---')
+    end
+
+    it 'strips a TOML block and reads no keys' do
+      content = "+++\ntitle = 'X'\n+++\n\n# Title\n\nText."
+
+      expect(entry_for(content)).to eq('- [Title](file.md): Text.')
+    end
+
+    it 'keeps an unclosed block' do
+      content = "---\ntitle: X\n\n# Title\n\nBody."
+
+      expect(entry_for(content)).to eq('- [Title](file.md): --- title: X')
+    end
+
+    it 'uses a number title as written' do
+      content = "---\ntitle: 1.10\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [1.10](file.md): Body.')
+    end
+
+    it 'uses a date title as written' do
+      content = "---\ntitle: 2024-01-01\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [2024-01-01](file.md): Body.')
+    end
+
+    it 'falls back on plain null values' do
+      content = "---\ntitle: ~\ndescription: null\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [H1](file.md): Body.')
+    end
+
+    it 'falls back on an empty or blank value' do
+      content = "---\ntitle:\ndescription: \"  \"\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [H1](file.md): Body.')
+    end
+
+    it 'falls back on a list or nested hash value' do
+      content = "---\ntitle:\n  - a\n  - b\ndescription:\n  key: value\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [H1](file.md): Body.')
+    end
+
+    it 'falls back on an aliased value' do
+      content = "---\nanchor: text\ntitle: *anchor\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [H1](file.md): Body.')
+    end
+
+    it 'uses a quoted null title as text' do
+      content = "---\ntitle: \"null\"\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [null](file.md): Body.')
+    end
+
+    it 'squishes a folded description to one line' do
+      content = "---\ndescription: >\n  line one\n  line two\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [H1](file.md): line one line two')
+    end
+
+    it 'squishes a literal description to one line' do
+      content = "---\ndescription: |\n  line one\n  line two\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [H1](file.md): line one line two')
+    end
+
+    it 'squishes a folded title to one line' do
+      content = "---\ntitle: >\n  two\n  words\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [two words](file.md): Body.')
+    end
+
+    it 'truncates a front matter description to 200 characters' do
+      content = "---\ndescription: #{'a' * 300}\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq("- [H1](file.md): #{'a' * 200}")
+    end
+
+    it 'drops a front matter link cut by the 200 character limit' do
+      text = "#{'a' * 180} [anchor](https://example.com/guide.md#anchor) tail"
+      content = "---\ndescription: #{text}\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq("- [H1](file.md): #{'a' * 180}")
+    end
+
+    it 'reads front matter from a CRLF page' do
+      content = "---\r\ntitle: FM Title\r\n---\r\n\r\n# H1\r\n\r\nBody.\r\n"
+
+      expect(entry_for(content)).to eq('- [FM Title](file.md): Body.')
+    end
+
+    it 'uses the H1 for a page with invalid YAML and still lists the other pages' do
+      File.write(File.join(temp_dir, 'bad.md'), "---\ntitle: Foo: bar\n---\n\n# One\n\nFirst.")
+      File.write(File.join(temp_dir, 'good.md'), "# Two\n\nSecond.")
+
+      content = described_class.new(temp_dir).generate
+
+      expect(content).to include('- [One](bad.md): First.')
+      expect(content).to include('- [Two](good.md): Second.')
+    end
+
+    it 'uses the title beside a date and a tagged value' do
+      content = "---\ntitle: FM Title\ndate: 2024-01-01\nobj: !ruby/object Object {}\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [FM Title](file.md): Body.')
+    end
+
+    it 'counts front matter in token estimates without transformations' do
+      File.write(File.join(temp_dir, 'guide.md'), "---\ntitle: FM\n---\n\n# Guide\n\nBody.")
+      with = described_class.new(temp_dir, include_metadata: true, include_tokens: true).generate
+
+      File.write(File.join(temp_dir, 'guide.md'), "# Guide\n\nBody.")
+      without = described_class.new(temp_dir, include_metadata: true, include_tokens: true).generate
+
+      expect(with[/tokens:(\d+)/, 1].to_i).to be > without[/tokens:(\d+)/, 1].to_i
+    end
+  end
+
   describe 'project title detection' do
     it 'uses the README title when a README exists' do
       File.write(File.join(temp_dir, 'README.md'), "# My Project\n\nMain doc")
@@ -328,6 +531,20 @@ RSpec.describe LlmDocsBuilder::Generator do
       File.write(File.join(temp_dir, 'Readme.md'), "# Project Title\n\nMain doc")
 
       expect(described_class.new(temp_dir).generate).to start_with("# Project Title\n")
+    end
+
+    it 'uses the README front matter title' do
+      File.write(File.join(temp_dir, 'README.md'), "---\ntitle: FM Project\n---\n\n# README Title\n\nMain doc")
+
+      expect(described_class.new(temp_dir).generate).to start_with("# FM Project\n")
+    end
+
+    it 'prefers the configured title over the README front matter title' do
+      File.write(File.join(temp_dir, 'README.md'), "---\ntitle: FM Project\n---\n\n# README Title\n\nMain doc")
+
+      gen = described_class.new(temp_dir, title: 'Config Title')
+
+      expect(gen.generate).to start_with("# Config Title\n")
     end
   end
 
@@ -348,6 +565,21 @@ RSpec.describe LlmDocsBuilder::Generator do
       File.write(File.join(temp_dir, 'guide.md'), "# Guide\n\nA guide")
 
       expect(described_class.new(temp_dir).generate).not_to include('>')
+    end
+
+    it 'uses the README front matter description' do
+      File.write(File.join(temp_dir, 'README.md'), "---\ndescription: FM summary\n---\n\n# Project\n\nMain doc")
+
+      expect(described_class.new(temp_dir).generate).to include('> FM summary')
+    end
+
+    it 'prefers the configured description over the README front matter description' do
+      File.write(File.join(temp_dir, 'README.md'), "---\ndescription: FM summary\n---\n\n# Project\n\nMain doc")
+
+      gen = described_class.new(temp_dir, description: 'Config summary')
+
+      expect(gen.generate).to include('> Config summary')
+      expect(gen.generate).not_to include('> FM summary')
     end
   end
 

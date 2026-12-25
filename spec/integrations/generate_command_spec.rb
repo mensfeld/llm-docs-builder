@@ -676,4 +676,87 @@ RSpec.describe 'generate command' do
       - [Guide](guide.md)
     MD
   end
+
+  it 'takes page titles and descriptions from front matter' do
+    FileUtils.mkdir_p(File.join(temp_dir, 'docs'))
+    File.write(File.join(temp_dir, 'docs', 'README.md'), <<~MD)
+      ---
+      title: My Project
+      description: The project summary
+      ---
+
+      # README Title
+
+      README first paragraph.
+    MD
+    File.write(File.join(temp_dir, 'docs', 'getting-started.md'), <<~MD)
+      ---
+      title: Install guide
+      description: How to install
+      ---
+
+      # Installation
+
+      Run gem install.
+    MD
+    File.write(File.join(temp_dir, 'docs', 'guide.md'), <<~MD)
+      ---
+      title: Setup
+      ---
+      Some setup text.
+    MD
+    File.write(File.join(temp_dir, 'docs', 'tutorial.md'), <<~MD)
+      ---
+      # draft: true
+      layout: page
+      ---
+
+      # Deploy
+
+      Ship it.
+    MD
+    File.write(File.join(temp_dir, 'docs', 'reference.md'), <<~MD)
+      # Plain Reference
+
+      No front matter here.
+    MD
+
+    File.write(File.join(temp_dir, 'config.yml'), <<~YAML)
+      docs: ./docs
+      output: llms.txt
+    YAML
+    File.write(File.join(temp_dir, 'keep-frontmatter.yml'), <<~YAML)
+      docs: ./docs
+      output: kept-llms.txt
+      remove_frontmatter: false
+    YAML
+
+    _, _stderr, status = run_cli_in(temp_dir, 'generate', '--config', 'config.yml')
+
+    expect(status.success?).to be true
+    expect(File.read(File.join(temp_dir, 'llms.txt'))).to eq(<<~MD)
+      # My Project
+
+      > The project summary
+
+      ## Documentation
+
+      - [My Project](README.md): The project summary
+      - [Install guide](getting-started.md): How to install
+      - [Setup](guide.md): Some setup text.
+
+      ## Examples
+
+      - [Deploy](tutorial.md): Ship it.
+
+      ## Optional
+
+      - [Plain Reference](reference.md): No front matter here.
+    MD
+
+    _, _stderr, status = run_cli_in(temp_dir, 'generate', '--config', 'keep-frontmatter.yml')
+
+    expect(status.success?).to be true
+    expect(File.read(File.join(temp_dir, 'kept-llms.txt'))).to eq(File.read(File.join(temp_dir, 'llms.txt')))
+  end
 end
