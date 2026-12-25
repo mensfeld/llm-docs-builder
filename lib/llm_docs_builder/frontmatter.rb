@@ -97,7 +97,9 @@ module LlmDocsBuilder
     # @param encoding [Encoding] encoding of the page content
     # @return [String, nil] value with `?` for each character the encoding does not have
     def encode(value, encoding)
-      value&.encode(encoding, undef: :replace)
+      return value if value.nil? || value.encoding == encoding
+
+      value.encode(encoding, undef: :replace)
     end
 
     # Parses front matter text for the root kind and the two keys, building no objects
