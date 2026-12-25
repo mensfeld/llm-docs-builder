@@ -1161,7 +1161,11 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'a quote with an inline tag before the comment' =>
           ["> Use <b>x</b> here\n> Text <!-- a\n> W1 --> end.\n", "> Use <b>x</b> here\n> Text  end.\n"],
         'a paragraph with an inline tag before the comment' =>
-          ["Use this<br>\nText <!-- a\nW1 --> end.\n", "Use this<br>\nText  end.\n"]
+          ["Use this<br>\nText <!-- a\nW1 --> end.\n", "Use this<br>\nText  end.\n"],
+        'an item whose first line starts with a tag followed by text' =>
+          ["- <b>Name</b>: words\n  Text <!-- a\n  W1 --> end.\n", "- <b>Name</b>: words\n  Text  end.\n"],
+        'an item whose first line is a tag alone' =>
+          ["- <b>\n  Text <!-- a\n  W1 --> end.\n", "- <b>\n  Text  end.\n"]
       }.each do |name, (content, expected)|
         it "removes a comment closed inside #{name}" do
           result = transformer.transform(content, remove_comments: true)

@@ -113,8 +113,9 @@ module LlmDocsBuilder
       # A line with nothing but whitespace and the break before it
       BLANK_OR_SPACES_LINE_PATTERN = /\n[ \t]*\r?\n/
 
-      # A `<` with only whitespace and markers before it on its line
-      LEADING_TAG_PATTERN = /[ \t>\-+*\d.)]*+</
+      # A `<` that can open an HTML block, with only whitespace and markers before it on its line
+      LEADING_TAG_PATTERN =
+        /[ \t>\-+*\d.)]*+(?:<(?:[!?]|#{HTML_TYPE1_PATTERN}|#{HTML_TAG_BLOCK_START_PATTERN})|#{TYPE7_LINE_PATTERN})/
 
       # The same after a line break
       LEADING_TAG_LINE_PATTERN = /\n#{LEADING_TAG_PATTERN}/
@@ -511,9 +512,10 @@ module LlmDocsBuilder
         # Check whether the comment's line continues or starts a paragraph in the chunk {#enter_chunk} found
         #
         # It does when the line cannot start a block, or has text after its marker, and no `<` before it can have
-        # opened an HTML block. A `<` with text before it on its line opens none, so only {#leading_tag}, the
-        # first `<` with only whitespace and markers before it, can refuse a line past the first `<`. The `<` of
-        # a removed comment opens none past the line that comment ends on.
+        # opened an HTML block. A `<` with text before it on its line opens none, and neither does one that
+        # cannot open a block, so only {#leading_tag}, the first `<` that can open a block with only whitespace
+        # and markers before it, can refuse a line past the first `<`. The `<` of a removed comment opens none
+        # past the line that comment ends on.
         # An indented text line also continues the paragraph of a marker line right before it: text cannot open
         # a block and indented code cannot interrupt a paragraph.
         #
@@ -533,8 +535,8 @@ module LlmDocsBuilder
           !@scanner.match?(MARKER_TEXT_LINE_PATTERN).nil?
         end
 
-        # The first `<` from the chunk's start with only whitespace and markers before it on its line, cached: no
-        # other `<` can open an HTML block
+        # The first `<` that can open an HTML block, with only whitespace and markers before it on its line,
+        # cached: a `<` that cannot open a block, like a tag followed by text on its line, is skipped
         #
         # @return [Integer] its byte offset, the content's end when there is none
         def leading_tag
