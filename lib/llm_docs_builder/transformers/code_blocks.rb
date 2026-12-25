@@ -1000,7 +1000,8 @@ module LlmDocsBuilder
         # Read a code block placeholder line: its containers are those of the block's original first line and
         # its leaf is the code itself, which closes the paragraph before it. Inside an open HTML block a
         # placeholder whose code holds a `-->` ends the leaf before it: the `-->` is invisible to the comment's
-        # end search, so a comment before the placeholder is kept as text.
+        # end search, so a comment before the placeholder is kept as text. A comment block goes on past it to a
+        # visible `-->`, as its text and the code are all hidden.
         #
         # @return [void]
         def read_placeholder_line
@@ -1011,6 +1012,8 @@ module LlmDocsBuilder
           @scan_end = stand_in.bytesize
           match_containers
           if @html && !@missed
+            return if @html.first == 2
+
             close_leaf(@line_start) if code.include?('-->')
             open_leaf if code.include?('-->')
             return close_html(code)

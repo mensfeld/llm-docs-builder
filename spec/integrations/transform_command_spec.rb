@@ -478,6 +478,38 @@ RSpec.describe 'transform command' do
     MD
   end
 
+  it 'removes a comment with code in it that starts a list item' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      1. One
+      2. <!-- Hidden until 2.0:
+
+         ```html
+         <!-- example -->
+         ```
+
+         More steps.
+         -->
+         Two
+      3. Three
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("1. One\n2.\n   Two\n3. Three\n")
+  end
+
   it 'cleans and expands links outside code with base_url' do
     input_file = File.join(temp_dir, 'test.md')
     config_file = File.join(temp_dir, 'config.yml')

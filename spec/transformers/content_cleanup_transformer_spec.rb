@@ -1093,8 +1093,9 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           "x <!-- a\n> b\n\n10. <!-- z\n--> c\n",
         'a list item that starts with an unclosed comment' => "- <!-- TODO\n- W1",
         'a comment in an item whose closer line is not indented to the item text' => "- <!-- a\n b --> c",
-        'a comment in an item with a fenced code block hiding its closer' =>
-          "- <!-- a\n  ```\n  code --> x\n  ```\n  --> y"
+        'a list item that starts with a comment only code closes' =>
+          "- <!-- a\n  ```\n  code --> x\n  ```\n- W1 --> c\n",
+        'a type 1 block opened in a star item' => "* <pre>z\n  x <!-- a\nW1 --> c\n"
       }.each do |name, content|
         it "keeps an unclosed inline comment in #{name} as text" do
           result = transformer.transform(content, remove_comments: true)
@@ -1304,6 +1305,15 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           "<pre>\nw <!-- a\nb -->\n</pre>\n\n<div>\n<pre>\nx <!-- a\ny -->\n<!-- c\n\n```\n--> h\n```\n\n--> d\n",
           "<pre>\nw \n</pre>\n\n<div>\n<pre>\nx \n d\n"
         ],
+        'past a hidden closer in the bullet item it starts' => [
+          "- <!-- a\n  ```\n  code --> x\n  ```\n  --> y", "-  y"
+        ],
+        'past two hidden closers in the bullet item it starts' => [
+          "- i\n- <!-- a\n\n  ```\n  --> b\n  ```\n\n  c\n\n  ```\n  --> d\n  ```\n  -->\n- e\n", "- i\n- \n- e\n"
+        ],
+        'past a hidden closer in the numbered item it starts' => [
+          "1. <!-- a\n\n   ```sh\n   b --> c\n   ```\n   -->\n2. d\n", "1. \n2. d\n"
+        ],
         'past a hidden closer after an item with a pre block' => [
           "- <pre>\n  x <!-- a\n  b -->\n<!-- c\n```\n--> h\n```\n--> d\n", "- <pre>\n  x \n d\n"
         ]
@@ -1321,6 +1331,7 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'a pre block after a tag named in a text line' => ["Use the <pre> tag.\n\n<pre>\n<!-- a\n"],
         'a script block of an ordered item' => ["1) <script>\n   <!-- a\n"],
         'a pre block of a bullet item' => ["- <pre>\n  <!-- a\n"],
+        'a pre block of a plus item' => ["+ <pre>\n  <!-- a\n"],
         'a CDATA block after an earlier comment in it' => ["<![CDATA[\nx ", "<!-- a\ny -->", "\n<!-- b\n"],
         'a pre block of an item after an earlier comment in it' => ["- <pre>\n  x ", "<!-- a\n  y -->", "\n  <!-- b\n"]
       }.each do |name, (before, removed, after)|
