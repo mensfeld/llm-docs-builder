@@ -1298,6 +1298,18 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq(" c <!-- d\nW1 --> e\n")
       end
 
+      it 'keeps an unclosed comment after a comment block that ends on a tag line after an empty line as text' do
+        result = transformer.transform("<!-- a\n\n<div> -->\nt <!-- b\n- W1 --> c\n", remove_comments: true)
+
+        expect(result).to eq("\nt <!-- b\n- W1 --> c\n")
+      end
+
+      it 'keeps a comment on an indented code line after a comment block closed after an empty line as text' do
+        result = transformer.transform("<!-- a\n\n-->\n    t <!-- b\nW1 --> c\n", remove_comments: true)
+
+        expect(result).to eq("\n    t <!-- b\nW1 --> c\n")
+      end
+
       it 'keeps a comment indented five spaces in an HTML block after an earlier comment in it as text' do
         result = transformer.transform("</div>\nx <!-- a\n2. b -->\n     <!-- c\n\n--> d\n", remove_comments: true)
 
