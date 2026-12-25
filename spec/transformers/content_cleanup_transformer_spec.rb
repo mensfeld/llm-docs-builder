@@ -646,16 +646,21 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(times[1] / times[0]).to be < 8
       end
 
+      marker_lines = "#{'* ' * 200}x\n" * 2000
       {
         'closed multi-line ones' => [
           "- x <!-- a\n  b -->",
           "- x\n  <!-- a\n  b -->\n  <!-- c\n  d -->\n  y <!-- e\n  f -->"
         ],
-        'one with an empty line in it' => ["<!-- a\n\nb -->", "<!-- a\n\nb --> c\nx <!-- d\ne -->"]
+        'one with an empty line in it' => ["<!-- a\n\nb -->", "<!-- a\n\nb --> c\nx <!-- d\ne -->"],
+        'one with an empty line far above it' => [
+          "<!-- a\n\nb -->\n\n#{marker_lines}\n- x <!-- c\n  d -->",
+          "<!-- a\n\nb -->\n\n#{marker_lines}\n- <b>\n  x <!-- c\n  d -->"
+        ]
       }.each do |name, comments|
         it "does not read the page before a paragraph for its comment after #{name}" do
           times = comments.map do |comment|
-            content = "#{comment}\n\n#{"#{'* ' * 200}x\n" * 2000}\n" * 3
+            content = "#{comment}\n\n#{marker_lines}\n" * 3
             Array.new(3) do
               started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
               transformer.transform(content, remove_comments: true)
