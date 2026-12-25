@@ -184,9 +184,9 @@ module LlmDocsBuilder
     # @param response [Net::HTTPSuccess] successful response
     # @param url_string [String] URL the body was fetched from
     # @return [String] body, tagged with the declared encoding when its name is known
-    # @raise [Errors::GenerationError] when the response has no body
-    # @raise [Errors::GenerationError] when validate_encoding is set and the body cannot be
-    #   decoded with its declared charset, or is not valid UTF-8 and no usable charset is declared
+    # @raise [Errors::GenerationError] when the response has no body, or when validate_encoding
+    #   is set and the body cannot be decoded with its declared charset, or is not valid UTF-8
+    #   and no usable charset is declared
     def body_with_declared_encoding(response, url_string)
       body = response.body
       if body.nil?

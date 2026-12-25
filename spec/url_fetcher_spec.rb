@@ -105,7 +105,7 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       expect(result.encode(Encoding::UTF_8)).to eq('Café https://e.com/a.html')
     end
 
-    it 'tags the body with the charset declared with spaces around the equals sign' do
+    it 'tags the body with the charset the header declares with spaces around the equals sign' do
       http = instance_double(Net::HTTP)
       allow(Net::HTTP).to receive(:new).and_return(http)
       allow(http).to receive(:use_ssl=)
@@ -556,7 +556,6 @@ RSpec.describe LlmDocsBuilder::UrlFetcher do
       allow(http).to receive(:open_timeout=)
       allow(http).to receive(:read_timeout=)
 
-      # Encoding.find returns nil for the special name internal
       body = "<html><head><meta charset=\"iso-8859-1\"><p>Caf\xe9</p></html>".dup.force_encoding(Encoding::BINARY)
       response = Net::HTTPSuccess.new('1.1', '200', 'OK')
       response.add_field('content-type', 'text/html; charset=internal')
