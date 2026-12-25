@@ -103,6 +103,19 @@ module LlmDocsBuilder
       # List or blockquote marker with text after it, a paragraph line whether or not the marker opens a block
       MARKER_TEXT_LINE_PATTERN = / {0,3}(?:#{LIST_MARKER_PATTERN} {1,3}|> ?)#{TEXT_START_PATTERN}/
 
+      # Comment opener after a blockquote marker and up to four spaces, a comment block as at column 0; five
+      # or more spaces after the marker are indented code
+      QUOTED_COMMENT_LINE_PATTERN = / {0,3}> {0,4}<!--/
+
+      # A type 6 HTML block at the start of a chunk: only a blank line ends it
+      HTML_BLOCK_CHUNK_PATTERN = /<#{HTML_TAG_BLOCK_START_PATTERN}/
+
+      # A line with nothing but whitespace and the break before it
+      BLANK_OR_SPACES_LINE_PATTERN = /\n[ \t]*\r?\n/
+
+      # Text after leading whitespace, a line that cannot start a block
+      INDENTED_TEXT_PATTERN = /[ \t]+#{TEXT_START_PATTERN}/
+
       # Rest of a paragraph line and the text lines after it, up to the first `-->`; a text line continues an
       # open paragraph at any indentation
       TEXT_RUN_PATTERN = /(?:\n[ \t]*#{TEXT_START_PATTERN}(?:(?!-->)[^\n])*+)*+(?:\n[ \t]*)?-->/
@@ -440,6 +453,7 @@ module LlmDocsBuilder
           @chunk_blank = nil
           @chunk_stop = 0
           @first_tag = -1
+          @html_end = 0
           @raw_html_start = nil
           @raw_html_ends = {}
           @last_raw_html_end = -1
@@ -455,7 +469,9 @@ module LlmDocsBuilder
         # Whether a comment closes at its first `-->` without the block pass deciding it
         #
         # It does when the `-->` is on the comment's own line, when only up to three spaces precede the comment
-        # on its line, or when it is in a paragraph that no line before the `-->` can end.
+        # on its line, when the comment opens its own block in a blockquote, when its line is inside a type 6
+        # HTML block and the `-->` comes before the blank line that ends the block, or when it is in a paragraph
+        # that no line before the `-->` can end.
         #
         # @param start [Integer] byte offset of the comment's `<!--`
         # @return [Boolean] true when the comment surely closes there
@@ -465,6 +481,8 @@ module LlmDocsBuilder
                          @text.byteindex(/[^ ]/, @scan_line_start) == start
 
           enter_chunk if @scan_line_start >= @chunk_end
+          return @next_end < @html_end if @scan_line_start < @html_end
+          return true if start == @first_tag && quoted_own_line?
           return false unless @scan_line_start < @chunk_stop || paragraph_line?
 
           stop = next_stop(@scan_line_end)
@@ -475,10 +493,20 @@ module LlmDocsBuilder
           !@scanner.match?(quoted ? QUOTED_TEXT_RUN_PATTERN : TEXT_RUN_PATTERN).nil?
         end
 
+        # Whether only a blockquote marker and up to four spaces precede the comment on its line
+        #
+        # @return [Boolean] true when they do
+        def quoted_own_line?
+          @scanner.pos = @scan_line_start
+          !@scanner.match?(QUOTED_COMMENT_LINE_PATTERN).nil?
+        end
+
         # Check whether the comment's line continues or starts a paragraph in the chunk {#enter_chunk} found
         #
         # It does when the line cannot start a block, or has text after its marker, and no `<` before it can have
         # opened an HTML block. The `<` of a removed comment opens none past the line that comment ends on.
+        # An indented text line also continues the paragraph of a marker line right before it: text cannot open
+        # a block and indented code cannot interrupt a paragraph.
         #
         # @return [Boolean] true when it does
         def paragraph_line?
@@ -486,6 +514,12 @@ module LlmDocsBuilder
           return true if next_stop(@scan_line_start) != @scan_line_start
 
           @scanner.pos = @scan_line_start
+          return true if @scanner.match?(MARKER_TEXT_LINE_PATTERN)
+          return false unless @scan_line_start > @chunk_start + 1 && @scanner.match?(INDENTED_TEXT_PATTERN)
+
+          @scanner.pos = (@text.byterindex("\n", @scan_line_start - 2) || -1) + 1
+          return false if @scanner.pos < @removed_until
+
           !@scanner.match?(MARKER_TEXT_LINE_PATTERN).nil?
         end
 
@@ -493,7 +527,9 @@ module LlmDocsBuilder
         #
         # An empty line ends every paragraph and HTML block but the ones {CodeBlocks::RAW_HTML_OPENER_PATTERN}
         # opens or a comment that runs across it. Up to `@chunk_stop`, the first line that can start a block, the
-        # lines from the chunk's start are one paragraph.
+        # lines from the chunk's start are one paragraph. When the chunk starts with a type 6 HTML block at
+        # column 0, `@html_end` is the blank or whitespace-only line that ends it, or the content's end, and it
+        # is the limit of every comment inside the block.
         #
         # @return [void]
         def enter_chunk
@@ -503,6 +539,13 @@ module LlmDocsBuilder
           @first_tag = clean ? @text.byteindex('<', @chunk_start) : -1
           @chunk_stop = clean ? next_stop(@chunk_start) || @text.bytesize : 0
           @chunk_end = @text.byteindex(@blank_line, @scan_line_start) || @text.bytesize
+          @scanner.pos = @chunk_start
+          html = @first_tag == @chunk_start && @scanner.match?(HTML_BLOCK_CHUNK_PATTERN)
+          @html_end = html ? @text.byteindex(BLANK_OR_SPACES_LINE_PATTERN, @chunk_start) || @text.bytesize : 0
+          return unless html
+
+          @limit = @html_end
+          @html_column = 0
         end
 
         # The last empty line before a byte offset
@@ -992,7 +1035,9 @@ module LlmDocsBuilder
         :QUESTION_BYTE, :BRACKET_BYTE, :HASH_BYTE, :TAB_BYTE, :PLACEHOLDER_BYTE, :CONTINUATION_INDENT, :TAB_STOP,
         :FAST_STOP_BODY_PATTERN, :TEXT_START_PATTERN, :MARKER_TEXT_LINE_PATTERN, :TEXT_RUN_PATTERN,
         :QUOTED_TEXT_RUN_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
-        :FAST_STOP_LINE_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
+        :FAST_STOP_LINE_PATTERN, :QUOTED_COMMENT_LINE_PATTERN, :HTML_BLOCK_CHUNK_PATTERN,
+        :BLANK_OR_SPACES_LINE_PATTERN, :INDENTED_TEXT_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits,
+        :BlockState
 
       private
 

@@ -398,6 +398,48 @@ RSpec.describe 'transform command' do
     MD
   end
 
+  it 'removes closed inline comments in nested items, HTML block text lines and quotes' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - item
+        - sub
+          Text <!-- note
+          more --> end.
+
+      <p align="center">
+        <b>x</b> <!-- note
+        more --> end.
+
+      > <!-- note
+      > more
+      > --> end.
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      - item
+        - sub
+          Text  end.
+
+      <p align="center">
+        <b>x</b>  end.
+
+      >  end.
+    MD
+  end
+
   it 'cleans and expands links outside code with base_url' do
     input_file = File.join(temp_dir, 'test.md')
     config_file = File.join(temp_dir, 'config.yml')
