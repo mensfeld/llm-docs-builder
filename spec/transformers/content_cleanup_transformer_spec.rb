@@ -1306,7 +1306,7 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           "<pre>\nw \n</pre>\n\n<div>\n<pre>\nx \n d\n"
         ],
         'past a hidden closer in the bullet item it starts' => [
-          "- <!-- a\n  ```\n  code --> x\n  ```\n  --> y", "-  y"
+          "- <!-- a\n  ```\n  code --> x\n  ```\n  --> y", '-  y'
         ],
         'past two hidden closers in the bullet item it starts' => [
           "- i\n- <!-- a\n\n  ```\n  --> b\n  ```\n\n  c\n\n  ```\n  --> d\n  ```\n  -->\n- e\n", "- i\n- \n- e\n"
@@ -1342,6 +1342,14 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
           expect(result).to eq("#{before}#{hidden}")
         end
+      end
+
+      it 'keeps a comment after text in a CDATA block whose hidden code line holds its closer' do
+        content = "<![CDATA[\nx <!-- a\n\n```\n--> b\n```\n--> c\n]]>\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
       end
 
       it 'removes an own-line comment whose closer is hidden in code after an empty line' do
