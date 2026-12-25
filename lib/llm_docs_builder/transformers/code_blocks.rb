@@ -449,7 +449,7 @@ module LlmDocsBuilder
           end
 
           scanner.pos = @removed_until = @next_end + 3
-          @chunk_crossed_until = @removed_until if @next_end > @scan_line_end && @next_end > next_blank_line
+          track_crossing(start) if @next_end > @scan_line_end && @next_end > next_blank_line
           @first_tag = @text.byteindex('<', @removed_until) if start == @first_tag
           ''
         end
@@ -465,7 +465,9 @@ module LlmDocsBuilder
           @next_end = -1
           @plain_until = 0
           @removed_until = 0
-          @chunk_crossed_until = 0
+          @crossing_start = 0
+          @crossing_end = 0
+          @last_crossing_end = 0
           @next_blank_line = -1
           @chunk_end = 0
           @chunk_start = 0
@@ -665,19 +667,30 @@ module LlmDocsBuilder
           blank ? @text.byteindex("\n", blank + 1) + 1 : 0
         end
 
+        # Remember the comment just removed, which runs across an empty line, and where the one before it ended
+        #
+        # @param start [Integer] byte offset of the comment's `<!--`
+        # @return [void]
+        def track_crossing(start)
+          @last_crossing_end = @crossing_end
+          @crossing_start = start
+          @crossing_end = @removed_until
+        end
+
         # Continue the block pass at the last line before the comment where nothing is open, if it is ahead
         #
         # An unindented line after an empty one leaves every container and every block that the empty line did not
-        # end, but for an HTML block or a comment that runs across it. A removed comment that no empty line
-        # interrupts runs across no such line, so it does not hold the pass back.
+        # end, but for an HTML block or a comment that runs across it. A line inside the last such comment is
+        # passed over; those before the end of an earlier one are not told apart, so the pass stays where it is.
         #
         # @return [void]
         def skip_closed_blocks
           line = @chunk_start
           blank = @chunk_blank
           while line > @pos
-            unless [SPACE_BYTE, TAB_BYTE, PLACEHOLDER_BYTE, LINE_FEED_BYTE, CARRIAGE_BYTE].include?(@text.getbyte(line))
-              restart_at(line) if line >= @chunk_crossed_until && line > @last_raw_html_end
+            held = [SPACE_BYTE, TAB_BYTE, PLACEHOLDER_BYTE, LINE_FEED_BYTE, CARRIAGE_BYTE].include?(@text.getbyte(line))
+            unless held || (line > @crossing_start && line < @crossing_end)
+              restart_at(line) if line >= @last_crossing_end && line > @last_raw_html_end
               return
             end
 

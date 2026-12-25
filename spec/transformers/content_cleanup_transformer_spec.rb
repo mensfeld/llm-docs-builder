@@ -646,17 +646,25 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(times[1] / times[0]).to be < 8
       end
 
-      it 'does not read the text before a paragraph for its second closed multi-line comment' do
-        times = ["  b --> c\n", "  b --> c <!-- d\n  e --> f\n"].map do |closer|
-          content = "- x <!-- a\n#{closer}\n#{"#{'* ' * 200}x\n" * 2000}\n" * 2
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
-        end
+      {
+        'closed multi-line ones' => [
+          "- x <!-- a\n  b -->",
+          "- x\n  <!-- a\n  b -->\n  <!-- c\n  d -->\n  y <!-- e\n  f -->"
+        ],
+        'one with an empty line in it' => ["<!-- a\n\nb -->", "<!-- a\n\nb --> c\nx <!-- d\ne -->"]
+      }.each do |name, comments|
+        it "does not read the page before a paragraph for its comment after #{name}" do
+          times = comments.map do |comment|
+            content = "#{comment}\n\n#{"#{'* ' * 200}x\n" * 2000}\n" * 3
+            Array.new(3) do
+              started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+              transformer.transform(content, remove_comments: true)
+              Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+            end.min
+          end
 
-        expect(times[1] / times[0]).to be < 8
+          expect(times[1] / times[0]).to be < 8
+        end
       end
 
       it 'scans many comments on one line in linear time' do
