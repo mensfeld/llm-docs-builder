@@ -431,7 +431,12 @@ module LlmDocsBuilder
           return nil if start < @plain_until
 
           track_comment_line(start)
-          unless comment_closes?(start)
+          if comment_closes?(start)
+            if @hole < @text.bytesize
+              hole = code_hole(start)
+              return nil if hole && hole < @next_end && raw_html_open?(@scan_line_start)
+            end
+          else
             limit = comment_limit(start)
             if limit && @next_end + 3 > limit
               @plain_until = limit
@@ -462,6 +467,8 @@ module LlmDocsBuilder
           @first_tag = -1
           @leading_tag = -1
           @html_end = 0
+          @html_hole = nil
+          @hole = -1
           @raw_html_start = nil
           @raw_html_ends = {}
           @last_raw_html_end = -1
@@ -489,7 +496,7 @@ module LlmDocsBuilder
                          @text.byteindex(/[^ ]/, @scan_line_start) == start
 
           enter_chunk if @scan_line_start >= @chunk_end
-          return @next_end < @html_end if @scan_line_start < @html_end
+          return @next_end < html_hole if @scan_line_start < @html_end
           return true if start == @first_tag && quoted_own_line?
           return false unless @scan_line_start < @chunk_stop || paragraph_line?
 
@@ -569,10 +576,53 @@ module LlmDocsBuilder
           @scanner.pos = @chunk_start
           html = @first_tag == @chunk_start && @scanner.match?(HTML_BLOCK_CHUNK_PATTERN)
           @html_end = html ? @text.byteindex(BLANK_OR_SPACES_LINE_PATTERN, @chunk_start) || @text.bytesize : 0
+          @html_hole = nil
           return unless html
 
           @limit = @html_end
           @html_column = 0
+        end
+
+        # The first code block placeholder at or after a byte offset whose code holds a `-->`, cached: the
+        # comment scan only moves forward, so one found for an earlier offset holds for any offset before it
+        #
+        # A `-->` inside a code block is invisible to the comment's end search, so the placeholder ends the
+        # limit of a comment before it: the comment is kept as text, as it was before the code was hidden.
+        #
+        # @param from [Integer] byte offset to search from
+        # @return [Integer, nil] byte offset of the placeholder, nil when there is none
+        def code_hole(from)
+          return nil if @hole >= @text.bytesize
+          return @hole if @hole >= from
+
+          loop do
+            found = @text.byteindex(CODE_BLOCK_LINE_PATTERN, from)
+            if found.nil?
+              @hole = @text.bytesize
+              return nil
+            end
+
+            @scanner.pos = found
+            if @code_blocks[@scanner.check(CODE_BLOCK_LINE_PATTERN)[1].to_i].to_s.include?('-->')
+              @hole = found
+              return found
+            end
+            from = found + 1
+          end
+        end
+
+        # The end of the type 6 chunk block for the comment's line: the line that ends the block, or the
+        # first code block placeholder after that line whose code holds a `-->`, cached per chunk
+        #
+        # A `-->` inside a code block is invisible to the comment's end search, so the placeholder ends the
+        # limit of a comment before it: the comment is kept as text, as it was before the code was hidden.
+        #
+        # @return [Integer] byte offset of the placeholder or of the line that ends the block
+        def html_hole
+          return @html_hole if @html_hole && @html_hole >= @scan_line_start
+
+          hole = code_hole(@scan_line_start)
+          @html_hole = hole && hole < @html_end ? hole : @html_end
         end
 
         # The last empty line before a byte offset
@@ -690,16 +740,29 @@ module LlmDocsBuilder
 
         # The byte offset the `-->` of the comment at a byte offset must precede
         #
+        # A comment that starts its own line runs to its `-->` wherever that is, except after a list marker:
+        # there CommonMark ends the comment with its item, so the limit is the end of the comment's own block.
+        #
         # @param offset [Integer] byte offset of the comment's `<!--`
         # @return [Integer, nil] offset of the end of the block holding the comment, nil when the
         #   comment starts its own line and runs to its `-->` wherever that is
         def comment_limit(offset)
-          return own_line?(offset) ? nil : @limit if offset < @limit
+          if offset < @limit
+            return nil if own_line?(offset)
+
+            return @limit == @html_end ? html_hole : @limit
+          end
 
           skip_closed_blocks
           fast_forward(@scan_line_start) if @containers.empty? && @html.nil?
           read_line while @pos <= @scan_line_start
-          return nil if offset == @off && @indent < CONTINUATION_INDENT
+          if offset == @off && @indent < CONTINUATION_INDENT
+            return nil unless @text.byteslice(@line_start, offset - @line_start).match?(/[-+*\d]/)
+
+            leaf = @leaf_id
+            read_line while @leaf_id == leaf && @pos < @text.bytesize
+            return @leaf_id == leaf ? @text.bytesize : @leaf_closed_at
+          end
 
           @html_column = @html && @consumed
           @limit = leaf_limit
@@ -815,6 +878,7 @@ module LlmDocsBuilder
           @content_end = 0
           @break_run_end = 0
           start_limits
+          @hole = code_blocks.any? { |code| code.to_s.include?('-->') } ? -1 : @text.bytesize
           reset_line
         end
 
@@ -854,7 +918,9 @@ module LlmDocsBuilder
         end
 
         # Read a code block placeholder line: its containers are those of the block's original first line and
-        # its leaf is the code itself, which closes the paragraph before it
+        # its leaf is the code itself, which closes the paragraph before it. Inside an open HTML block a
+        # placeholder whose code holds a `-->` ends the leaf before it: the `-->` is invisible to the comment's
+        # end search, so a comment before the placeholder is kept as text.
         #
         # @return [void]
         def read_placeholder_line
@@ -864,7 +930,11 @@ module LlmDocsBuilder
           @scan = stand_in
           @scan_end = stand_in.bytesize
           match_containers
-          return close_html(code) if @html && !@missed
+          if @html && !@missed
+            close_leaf(@line_start) if code.include?('-->')
+            open_leaf if code.include?('-->')
+            return close_html(code)
+          end
 
           leave_html
           drop_missed

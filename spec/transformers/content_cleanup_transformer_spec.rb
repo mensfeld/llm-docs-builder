@@ -1041,7 +1041,17 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'a quote marker followed by five spaces before a comment' => "- i\n>     <!-- a\nW1 --> c\n",
         'a quote marker indented four spaces after a paragraph' => "p\n    > <!-- a\n\nW1 --> c\n",
         'an indented comment after a heading line in a list item' => "- # h\n      t <!-- a\nW1 --> c\n",
-        'a comment on a heading line in a list item' => "- s\n    # h <!-- a\nW1 --> c\n"
+        'a comment on a heading line in a list item' => "- s\n    # h <!-- a\nW1 --> c\n",
+        'a type 1 block opened by a tag followed by text in an item' => "- <pre>z\n  x <!-- a\nW1 --> c",
+        'a type 6 block opened by a tag followed by text in an item' => "- <div>z\n  x <!-- a\nW1 --> c",
+        'a type 7 block opened by a tag alone on an item line' => "- <b>\n  x <!-- a\nW1 --> c",
+        'a type 6 block opened in a numbered item' => "1. <div>\n   x <!-- a\nW1 --> c",
+        'a type 6 block opened in a quoted paragraph' => "> <div>\n> x <!-- a\nW1 --> c",
+        'a comment after a tag in a quote whose first line holds another comment' =>
+          "> <details><!-- a\n> <!-- b\n   W0 --> W1",
+        'a list item not starting at 1 that starts with a comment after a quote' =>
+          "x <!-- a\n> b\n\n10. <!-- z\n--> c\n",
+        'a list item that starts with an unclosed comment' => "- <!-- TODO\n- W1"
       }.each do |name, content|
         it "keeps an unclosed inline comment in #{name} as text" do
           result = transformer.transform(content, remove_comments: true)
@@ -1134,8 +1144,6 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'a quoted list item at the end of the content' => ["> - x <!-- W1\n>   b -->", '> - x '],
         'a list item after two empty lines with CRLF line endings' =>
           ["- i\r\n\r\n\r\n    x <!-- W1\r\n    b --> c\r\n", "- i\r\n\r\n\r\n    x  c\r\n"],
-        'a list item not starting at 1 that starts with a comment after a quote' =>
-          ["x <!-- a\n> b\n\n10. <!-- z\n--> c\n", "x <!-- a\n> b\n\n10.  c\n"],
         'a quote in a list item after a comment in an item' =>
           ["1. o\n      <!-- W0\n-->\n\n- > t <!-- W1\n--> c\n", "1. o\n      \n\n- > t  c\n"],
         'a lazy line of nested quotes after an earlier comment' =>
@@ -1172,6 +1180,48 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
           expect(result).to eq(expected)
         end
+      end
+
+      it 'keeps the items after one that starts with an unclosed comment after a wide marker' do
+        result = transformer.transform("- x\n    - <!-- TODO\n    - W1\n\nW2 <!-- b --> c", remove_comments: true)
+
+        expect(result).to eq("- x\n    - <!-- TODO\n    - W1\n\nW2  c")
+      end
+
+      it 'keeps the items after one that starts with an unclosed comment in a numbered list' do
+        result = transformer.transform("10. <!-- TODO\n11. W1\n\nW2 <!-- b --> c", remove_comments: true)
+
+        expect(result).to eq("10. <!-- TODO\n11. W1\n\nW2  c")
+      end
+
+      it 'keeps the comment in an HTML block whose hidden code line holds its closer' do
+        content = "<pre>\nx <!-- a\n\n    b --> W1\n\n<!-- c --> W2\n</pre>"
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("<pre>\nx <!-- a\n\n    b --> W1\n\n W2\n</pre>")
+      end
+
+      it 'keeps the comment in a type 6 block whose hidden code line holds its closer' do
+        result = transformer.transform("<p>x <!-- a\n>     --> W1\n<!-- c --> W2\n</p>", remove_comments: true)
+
+        expect(result).to eq("<p>x <!-- a\n>     --> W1\n W2\n</p>")
+      end
+
+      it 'keeps an own-line comment in an HTML block whose hidden code line holds its closer' do
+        result = transformer.transform("<pre>\n<!-- a\n\n    b --> W1\n\n<!-- c --> W2\n</pre>", remove_comments: true)
+
+        expect(result).to eq("<pre>\n<!-- a\n\n    b --> W1\n\n W2\n</pre>")
+      end
+
+      it 'removes a comment in an HTML block closed past a hidden code line without a closer' do
+        result = transformer.transform("<pre>\nx <!-- a\n\n    code\n\n<!-- c --> W2\n</pre>", remove_comments: true)
+        expect(result).to eq("<pre>\nx  W2\n</pre>")
+      end
+
+      it 'removes an own-line comment whose closer is hidden in code after an empty line' do
+        result = transformer.transform("<!-- a\n\n    b --> W1\n\n<!-- c --> W2\n", remove_comments: true)
+
+        expect(result).to eq(" W2\n")
       end
 
       {
