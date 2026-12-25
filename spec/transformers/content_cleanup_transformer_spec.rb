@@ -674,7 +674,7 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       end
 
       it 'scans many tags named on one line before a comment in linear time' do
-        times = [8000, 32_000].map do |count|
+        times = [32_000, 128_000].map do |count|
           content = "#{'x <pre> ' * count}\n\ny <!-- a\nb --> c\n"
           Array.new(3) do
             started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
