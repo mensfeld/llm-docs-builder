@@ -365,6 +365,60 @@ RSpec.describe LlmDocsBuilder::Generator do
       expect(entry_for(content)).to eq('- [Title](file.md): Text.')
     end
 
+    it 'reads keys after a list or nested hash value' do
+      content = "---\ntitle: T\ntags:\n  - a\nmeta:\n  key: value\ndescription: D\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [T](file.md): D')
+    end
+
+    it 'reads a title before a trailing list value' do
+      content = "---\ntitle: T\ntags:\n  - a\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [T](file.md): Body.')
+    end
+
+    it 'ignores the value of an explicit key' do
+      content = "---\ntitle: ~\n? [k]\n: v\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [H1](file.md): Body.')
+    end
+
+    it 'reads a key after an aliased value' do
+      content = "---\nanchor: base\nalias_key: *anchor\ntitle: T\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [T](file.md): Body.')
+    end
+
+    it 'ignores a title key nested in a flow map or a list' do
+      content = "---\nx: {title: no}\ntags:\n  - title: z\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [H1](file.md): Body.')
+    end
+
+    it 'keeps the first value of a repeated key' do
+      content = "---\ntitle: A\ntitle: B\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [A](file.md): Body.')
+    end
+
+    it 'strips a block with trailing spaces on its delimiter lines' do
+      content = "--- \ntitle: T\n--- \n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [T](file.md): Body.')
+    end
+
+    it 'does not treat a four-dash line as the closing line' do
+      content = "---\ntitle: T\n----\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [H1](file.md): Body.')
+    end
+
+    it 'reads only the first YAML document of a block' do
+      content = "---\ntitle: A\n...\ndescription: B\n---\n\n# H1\n\nBody."
+
+      expect(entry_for(content)).to eq('- [A](file.md): Body.')
+    end
+
     it 'keeps a thematic break and its title' do
       content = "---\n\n# Title\n\nText.\n---"
 

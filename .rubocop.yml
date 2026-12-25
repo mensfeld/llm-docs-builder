@@ -73,6 +73,11 @@ Metrics/BlockLength:
     - 'lib/llm_docs_builder/html_to_markdown_converter.rb'
     - 'lib/llm_docs_builder/transformers/heading_transformer.rb'
 
+Metrics/ParameterLists:
+  # The Psych::Handler scalar callback has a fixed six-parameter signature
+  Exclude:
+    - 'lib/llm_docs_builder/frontmatter.rb'
+
 # The default hook keeps the argument name subclasses override and YARD documents
 Lint/UnusedMethodArgument:
   Exclude:

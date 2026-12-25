@@ -17,13 +17,20 @@ module LlmDocsBuilder
     # TOML front matter block: an opening `+++` line, a body and a closing `+++` line
     TOML_PATTERN = /\A\+\+\+\s*$.*?^\+\+\+\s*$/m
 
+    # Opening `---` line of a YAML block
+    YAML_OPEN_PATTERN = /\A---\s*$/
+
+    # Closing `---` line of a YAML block, searched from after the opening line
+    YAML_CLOSE_PATTERN = /^---\s*$/
+
     # A blank line right after the opening `---`, which makes that line a thematic break
     OPEN_BLANK_PATTERN = /\A---[ \t]*\r?\n[ \t]*\r?\n/
 
     # Plain YAML scalars that mean no value
     NULL_VALUES = %w[~ null Null NULL].freeze
 
-    private_constant :YAML_PATTERN, :TOML_PATTERN, :OPEN_BLANK_PATTERN, :NULL_VALUES
+    private_constant :YAML_PATTERN, :TOML_PATTERN, :YAML_OPEN_PATTERN, :YAML_CLOSE_PATTERN,
+      :OPEN_BLANK_PATTERN, :NULL_VALUES
 
     class << self
       # Remove YAML or TOML front matter from content
@@ -56,62 +63,144 @@ module LlmDocsBuilder
       @body = content
       return unless content.start_with?('---', '+++')
 
-      if content.match?(TOML_PATTERN)
-        @body = content.sub(TOML_PATTERN, '')
+      if (toml = content.match(TOML_PATTERN))
+        @body = toml.post_match
         return
       end
 
-      block = content.match(YAML_PATTERN)
+      opening = content.match(YAML_OPEN_PATTERN)
+      return unless opening
+
+      block = content.match(YAML_CLOSE_PATTERN, opening.end(0))
       return unless block
 
-      root = parse(block[1])
-      if root.is_a?(Psych::Nodes::Mapping)
-        @body = content.sub(YAML_PATTERN, '')
-        read_keys(root)
-      elsif root.nil? && !content.match?(OPEN_BLANK_PATTERN)
-        @body = content.sub(YAML_PATTERN, '')
+      found = parse(content[opening.end(0)...block.begin(0)])
+      if found&.root == :map
+        @title = found.keys['title']
+        @description = found.keys['description']
+        @body = block.post_match
+      elsif (found.nil? || found.root.nil?) && !content.match?(OPEN_BLANK_PATTERN)
+        @body = block.post_match
       end
     end
 
     private
 
-    # Parses front matter text into a node tree, building no objects
+    # Parses front matter text for the root kind and the two keys, building no objects
     #
     # @param text [String] front matter block body
-    # @return [Psych::Nodes::Node, nil] document root, nil for an empty block or invalid YAML
+    # @return [Keys, nil] the collector, or nil for invalid YAML
     def parse(text)
-      document = YAML.parse(text)
-      return unless document
-
-      document.root
+      found = Keys.new
+      catch(:done) { Psych::Parser.new(found).parse(text) }
+      found
     rescue Psych::SyntaxError
       nil
     end
 
-    # Reads the top-level `title` and `description` of a front matter mapping
+    # Collects the root kind and the top-level `title` and `description` scalars as the parser scans
     #
-    # @param mapping [Psych::Nodes::Mapping] front matter mapping
-    # @return [void]
-    def read_keys(mapping)
-      mapping.children.each_slice(2) do |key, value|
-        next unless key.is_a?(Psych::Nodes::Scalar) && value.is_a?(Psych::Nodes::Scalar)
+    # Builds no YAML objects and stops the parse at the end of the first document, like Psych.parse.
+    #
+    # @api private
+    class Keys < Psych::Handler
+      # @return [Hash{String => String}] usable top-level `title` and `description` values
+      attr_reader :keys
 
-        case key.value
-        when 'title' then @title ||= usable(value)
-        when 'description' then @description ||= usable(value)
-        end
+      # @return [Symbol, nil] root kind (:map, :seq or :scalar), nil for an empty document
+      attr_reader :root
+
+      # Creates an empty collector, expecting the root mapping's first key
+      def initialize
+        super
+        @keys = {}
+        @root = nil
+        @depth = 0
+        @expect_key = true
+        @key = nil
       end
-    end
 
-    # Reads a mapping value as a single line of text
-    #
-    # @param scalar [Psych::Nodes::Scalar] mapping value
-    # @return [String, nil] squished text, or nil when the scalar holds no text
-    def usable(scalar)
-      return nil if scalar.style == Psych::Nodes::Scalar::PLAIN && NULL_VALUES.include?(scalar.value)
+      # Ends the first document and stops the parse
+      def end_document(*)
+        throw :done
+      end
 
-      text = scalar.value.gsub(/\s+/, ' ').strip
-      text.empty? ? nil : text
+      # Records a mapping root and tracks nesting
+      def start_mapping(*)
+        open_node(:map)
+      end
+
+      # Records a sequence root and tracks nesting
+      def start_sequence(*)
+        open_node(:seq)
+      end
+
+      # Leaves a nested mapping
+      def end_mapping
+        @depth -= 1
+      end
+
+      # Leaves a nested sequence
+      def end_sequence
+        @depth -= 1
+      end
+
+      # Counts an aliased value as one value slot
+      def alias(*)
+        flip_slot if @depth == 1
+      end
+
+      # Records a top-level key, or a usable value of `title` or `description`
+      #
+      # @param value [String] the scalar text as written
+      # @param _anchor [String, nil] anchor name, unused here
+      # @param _tag [String, nil] node tag, unused here
+      # @param _plain [Boolean] whether the scalar is plain style, unused here
+      # @param _quoted [Boolean] whether the scalar is quoted, unused here
+      # @param style [Integer] the scalar's YAML style; plain is Psych::Nodes::Scalar::PLAIN
+      def scalar(value, _anchor, _tag, _plain, _quoted, style)
+        @root ||= :scalar
+        return unless @depth == 1
+
+        if @expect_key
+          @key = value
+        elsif @key == 'title' || @key == 'description'
+          @keys[@key] ||= usable(value, style)
+        end
+        @expect_key = !@expect_key
+      end
+
+      private
+
+      # Records the root kind and steps past the value slot when nesting below the top-level mapping
+      #
+      # @param kind [Symbol] :map or :seq
+      # @return [void]
+      def open_node(kind)
+        @root ||= kind
+        flip_slot if @depth == 1
+        @depth += 1
+      end
+
+      # Moves past a value slot that was not a scalar
+      #
+      # @return [void]
+      def flip_slot
+        @expect_key = !@expect_key
+        @key = nil
+      end
+
+      # Reads a scalar value as a single line of text
+      #
+      # @param value [String] the scalar text as written
+      # @param style [Integer] the scalar's YAML style
+      # @return [String, nil] squished text, or nil when the scalar holds no text
+      def usable(value, style)
+        return nil if style == Psych::Nodes::Scalar::PLAIN && NULL_VALUES.include?(value)
+
+        text = value.gsub(/\s+/, ' ').strip
+        text.empty? ? nil : text
+      end
     end
   end
 end
