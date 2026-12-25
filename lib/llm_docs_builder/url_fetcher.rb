@@ -200,7 +200,9 @@ module LlmDocsBuilder
       encoding = charset ? usable_encoding(charset) : nil
 
       unless encoding
-        meta = meta_charset(response, body)
+        # a declared but unusable header charset must not change how a body that reads as
+        # UTF-8 decodes; the meta charset is tried only when the UTF-8 fallback cannot take it
+        meta = meta_charset(response, body) if charset.nil? || !utf8_body?(body)
         meta_encoding = meta ? usable_encoding(meta) : nil
         # the header charset names the cause when both are declared and neither is usable
         charset = meta if meta_encoding || charset.nil?
@@ -224,8 +226,8 @@ module LlmDocsBuilder
       validate_untagged_body(body, charset, url_string)
     end
 
-    # Read the charset the Content-Type header declares; RFC 9110 parameter names are
-    # case-insensitive and a parameter without "=" declares an empty charset
+    # Read the charset the Content-Type header declares; RFC 9110 parameter names are case-insensitive, a
+    # parameter without "=" declares an empty charset and a repeated parameter keeps its last value
     #
     # @param response [Net::HTTPSuccess] successful response
     # @return [String, nil] declared charset name, nil when the header declares none
@@ -235,6 +237,7 @@ module LlmDocsBuilder
       params = response['content-type'].to_s.split(';')
       params.shift
       charset = params.map { |param| param.partition('=') }
+                      .reverse
                       .find { |name, _, _| name.strip.casecmp?('charset') }
                       &.last
                       &.strip
@@ -242,6 +245,14 @@ module LlmDocsBuilder
       return charset unless charset&.start_with?('"') && charset.end_with?('"') && charset.length > 1
 
       charset[1..-2]
+    end
+
+    # Whether the BINARY body reads as valid UTF-8, the fallback the pipeline applies to it
+    #
+    # @param body [String] response body, BINARY
+    # @return [Boolean] true when the body is valid UTF-8
+    def utf8_body?(body)
+      body.dup.force_encoding(Encoding::UTF_8).valid_encoding?
     end
 
     # The pipeline reads an untagged body as UTF-8; fail here, where the URL is known
@@ -252,7 +263,7 @@ module LlmDocsBuilder
     # @return [String] the body when it is valid UTF-8
     # @raise [Errors::GenerationError] when the body is not valid UTF-8
     def validate_untagged_body(body, charset, url_string)
-      return body if body.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+      return body if utf8_body?(body)
 
       if charset.nil?
         raise(
