@@ -1151,7 +1151,17 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           ["<p>\n  <b>x</b> <!-- a\n  - W1 --> c <!-- d\n  x --> y\n</p>\n", "<p>\n  <b>x</b>  c  y\n</p>\n"],
         'a quoted comment block with an empty quote line' => [">    <!-- a\n>\n> W1 --> c\n", ">     c\n"],
         'a quote line in a type 6 block across the empty line that ends it' =>
-          ["<p>\n > <!-- a\n\n<p>\nb --> c\n", "<p>\n >  c\n"]
+          ["<p>\n > <!-- a\n\n<p>\nb --> c\n", "<p>\n >  c\n"],
+        'an item with an inline tag before the comment on an earlier line' =>
+          ["- Use <b>x</b> here\n  Text <!-- a\n  W1 --> end.\n", "- Use <b>x</b> here\n  Text  end.\n"],
+        'an item with an autolink before the comment' =>
+          ["- See <https://a.b/c> now\n  Text <!-- a\n  W1 --> end.\n", "- See <https://a.b/c> now\n  Text  end.\n"],
+        'a second item after an item with an inline tag' =>
+          ["- Use <b>x</b> here\n- Text <!-- a\n  W1 --> end.\n", "- Use <b>x</b> here\n- Text  end.\n"],
+        'a quote with an inline tag before the comment' =>
+          ["> Use <b>x</b> here\n> Text <!-- a\n> W1 --> end.\n", "> Use <b>x</b> here\n> Text  end.\n"],
+        'a paragraph with an inline tag before the comment' =>
+          ["Use this<br>\nText <!-- a\nW1 --> end.\n", "Use this<br>\nText  end.\n"]
       }.each do |name, (content, expected)|
         it "removes a comment closed inside #{name}" do
           result = transformer.transform(content, remove_comments: true)

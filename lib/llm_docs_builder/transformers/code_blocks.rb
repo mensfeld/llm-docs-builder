@@ -113,6 +113,12 @@ module LlmDocsBuilder
       # A line with nothing but whitespace and the break before it
       BLANK_OR_SPACES_LINE_PATTERN = /\n[ \t]*\r?\n/
 
+      # A `<` with only whitespace and markers before it on its line
+      LEADING_TAG_PATTERN = /[ \t>\-+*\d.)]*+</
+
+      # The same after a line break
+      LEADING_TAG_LINE_PATTERN = /\n#{LEADING_TAG_PATTERN}/
+
       # Text after leading whitespace, a line that cannot start a block
       INDENTED_TEXT_PATTERN = /[ \t]+#{TEXT_START_PATTERN}/
 
@@ -453,6 +459,7 @@ module LlmDocsBuilder
           @chunk_blank = nil
           @chunk_stop = 0
           @first_tag = -1
+          @leading_tag = -1
           @html_end = 0
           @raw_html_start = nil
           @raw_html_ends = {}
@@ -504,13 +511,16 @@ module LlmDocsBuilder
         # Check whether the comment's line continues or starts a paragraph in the chunk {#enter_chunk} found
         #
         # It does when the line cannot start a block, or has text after its marker, and no `<` before it can have
-        # opened an HTML block. The `<` of a removed comment opens none past the line that comment ends on.
+        # opened an HTML block. A `<` with text before it on its line opens none, so only {#leading_tag}, the
+        # first `<` with only whitespace and markers before it, can refuse a line past the first `<`. The `<` of
+        # a removed comment opens none past the line that comment ends on.
         # An indented text line also continues the paragraph of a marker line right before it: text cannot open
         # a block and indented code cannot interrupt a paragraph.
         #
         # @return [Boolean] true when it does
         def paragraph_line?
-          return false unless @scan_line_start.between?(@removed_until, @first_tag)
+          return false if @scan_line_start < @removed_until
+          return false if @scan_line_start > @first_tag && (@first_tag.negative? || @scan_line_start > leading_tag)
           return true if next_stop(@scan_line_start) != @scan_line_start
 
           @scanner.pos = @scan_line_start
@@ -521,6 +531,21 @@ module LlmDocsBuilder
           return false if @scanner.pos < @removed_until
 
           !@scanner.match?(MARKER_TEXT_LINE_PATTERN).nil?
+        end
+
+        # The first `<` from the chunk's start with only whitespace and markers before it on its line, cached: no
+        # other `<` can open an HTML block
+        #
+        # @return [Integer] its byte offset, the content's end when there is none
+        def leading_tag
+          return @leading_tag if @leading_tag >= @chunk_start
+
+          @scanner.pos = @chunk_start
+          @leading_tag = if @scanner.match?(LEADING_TAG_PATTERN)
+                           @chunk_start
+                         else
+                           @text.byteindex(LEADING_TAG_LINE_PATTERN, @chunk_start) || @text.bytesize
+                         end
         end
 
         # Find the chunk between two empty lines that holds the comment's line
@@ -1036,8 +1061,8 @@ module LlmDocsBuilder
         :FAST_STOP_BODY_PATTERN, :TEXT_START_PATTERN, :MARKER_TEXT_LINE_PATTERN, :TEXT_RUN_PATTERN,
         :QUOTED_TEXT_RUN_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
         :FAST_STOP_LINE_PATTERN, :QUOTED_COMMENT_LINE_PATTERN, :HTML_BLOCK_CHUNK_PATTERN,
-        :BLANK_OR_SPACES_LINE_PATTERN, :INDENTED_TEXT_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits,
-        :BlockState
+        :BLANK_OR_SPACES_LINE_PATTERN, :LEADING_TAG_PATTERN, :LEADING_TAG_LINE_PATTERN,
+        :INDENTED_TEXT_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
 
       private
 
