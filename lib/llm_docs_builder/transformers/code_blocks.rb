@@ -614,8 +614,7 @@ module LlmDocsBuilder
         # The end of the type 6 chunk block for the comment's line: the line that ends the block, or the
         # first code block placeholder after that line whose code holds a `-->`, cached per chunk
         #
-        # A `-->` inside a code block is invisible to the comment's end search, so the placeholder ends the
-        # limit of a comment before it: the comment is kept as text, as it was before the code was hidden.
+        # Such a placeholder ends the limit of a comment before it, as {#code_hole} explains.
         #
         # @return [Integer] byte offset of the placeholder or of the line that ends the block
         def html_hole
