@@ -132,9 +132,6 @@ module LlmDocsBuilder
       # The same after a line break
       LEADING_TAG_LINE_PATTERN = /\n#{LEADING_TAG_PATTERN}/
 
-      # A line that starts with a space or a tab, an indented line
-      INDENTED_LINE_PATTERN = /\A[ \t]/
-
       # Text after leading whitespace, a line that cannot start a block
       INDENTED_TEXT_PATTERN = /[ \t]+#{TEXT_START_PATTERN}/
 
@@ -1234,7 +1231,7 @@ module LlmDocsBuilder
         :QUOTED_TEXT_RUN_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
         :FAST_STOP_LINE_PATTERN, :QUOTED_COMMENT_LINE_PATTERN, :ITEM_COMMENT_PATTERN, :HTML_BLOCK_CHUNK_PATTERN,
         :BLANK_OR_SPACES_LINE_PATTERN, :LINE_PREFIX_PATTERN, :LEADING_TAG_PATTERN, :LEADING_TAG_LINE_PATTERN,
-        :INDENTED_LINE_PATTERN, :INDENTED_TEXT_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
+        :INDENTED_TEXT_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
 
       private
 
@@ -1366,14 +1363,14 @@ module LlmDocsBuilder
 
           if (fence = fence_opening(body))
             fence_depth = depth
-            item_cols[depth] = item_col_after(line, body, item_cols[depth], prev_blank)
+            item_cols[depth] = item_col_after(body, item_cols[depth], prev_blank)
             code << line
             next
           end
 
           out << replace_lines(code, &replacement) << line
           code = +''
-          item_cols[depth] = item_col_after(line, body, item_cols[depth], prev_blank)
+          item_cols[depth] = item_col_after(body, item_cols[depth], prev_blank)
           prev_blank = body.strip.empty?
         end
 
@@ -1445,22 +1442,30 @@ module LlmDocsBuilder
 
       # Check the list item holding content after a line
       #
-      # A line that is not indented ends the list after a blank line, or right away when it is a heading or a
-      # fence. A line indented to the item's text keeps the item; a new item marker replaces it with its own.
+      # A line that does not reach the item's text ends the list after a blank line, or right away when it is
+      # a heading or a fence. A line indented to the item's text keeps the item; a new item marker replaces
+      # it with its own.
       #
-      # @param line [String] markdown line, with its blockquote markers
       # @param body [String] the line without its blockquote markers
       # @param col [Integer, nil] text column of the open item, nil when no item is open
       # @param prev_blank [Boolean] whether the previous line was blank
       # @return [Integer, nil] text column of the item holding the next line, nil when no item does
-      def item_col_after(line, body, col, prev_blank)
+      def item_col_after(body, col, prev_blank)
         item_col = list_item_col(body)
         return item_col if item_col
-        return col if col.nil? || body.strip.empty? || body.match?(INDENTED_LINE_PATTERN) ||
-                      line.match?(INDENTED_LINE_PATTERN)
+        return col if col.nil? || body.strip.empty?
+        return col if body.match?(reaching_pattern(col))
         return col unless prev_blank || body.match?(ATX_HEADING_PATTERN) || fence_opening(body)
 
         nil
+      end
+
+      # Pattern for a line indented to a list item's text column
+      #
+      # @param col [Integer] the item's text column
+      # @return [Regexp] a pattern for a tab or the column's spaces at the line start
+      def reaching_pattern(col)
+        (@reaching_patterns ||= {})[col] ||= /\A(?: {#{col},}|\t)/
       end
 
       # Column where the text of a list item line starts

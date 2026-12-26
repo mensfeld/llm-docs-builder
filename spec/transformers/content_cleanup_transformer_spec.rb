@@ -1918,6 +1918,38 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq(content)
       end
 
+      it 'keeps a comment in indented code after a line indented less than the item text' do
+        content = "- a\n\n x\n\n    code <!-- c -->\ne\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'removes a comment on a tab-indented item line after a blank line' do
+        content = "- a\n\n\tx\n\n    code <!-- c -->\ne\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n\n\tx\n\n    code \ne\n")
+      end
+
+      it 'keeps a comment in indented code after a blank line ends the list' do
+        content = "- a\n\npara\n\n    code <!-- c -->\ne\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'keeps a comment in indented code in a blockquote reopened after a shallower one' do
+        content = "> > - a\n\n> x\n\n> >\n> >     code <!-- c -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
       {
         'in a blockquote' => "> Type <!-- open.\n>\n> Write `<!-- note -->` here.\n",
         'with CRLF line endings' => "Type <!-- open.\r\n\r\nWrite `<!-- note -->` here.\r\n"
