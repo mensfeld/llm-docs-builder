@@ -244,6 +244,305 @@ RSpec.describe 'transform command' do
     MD
   end
 
+  it 'keeps unclosed inline comments that end at a paragraph end' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      List <!-- open
+      - item
+      later --> end.
+
+      Quote <!-- open
+      > quoted
+      later --> end.
+
+      Break <!-- open
+      ***
+      later --> end.
+
+      Setext <!-- open
+      ===
+      later --> end.
+
+      Html <!-- open
+      <div>
+      later --> end.
+
+      1. one <!-- open
+      2. two --> end.
+
+      Text <!-- a
+      2. item
+      b --> c
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      List <!-- open
+      - item
+      later --> end.
+
+      Quote <!-- open
+      > quoted
+      later --> end.
+
+      Break <!-- open
+      ***
+      later --> end.
+
+      Setext <!-- open
+      ===
+      later --> end.
+
+      Html <!-- open
+      <div>
+      later --> end.
+
+      1. one <!-- open
+      2. two --> end.
+
+      Text  c
+    MD
+  end
+
+  it 'ends unclosed inline comments at HTML block and lazy blockquote ends' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      Intro <!-- open
+      - item
+      later --> end.
+
+      <p align="center"><!--
+      <div>gone</div>
+      --></p>
+
+      </span>
+      Tag <!-- gone
+      - gone
+      --> end.
+
+      Rule <!-- open
+      _ _ _ _ _
+      later --> end.
+
+      <pre>
+      Code <!-- open </pre>
+      later --> end.
+
+      - <div>
+        Item <!-- open
+      later --> end.
+
+      > Quote <!-- open
+      lazy line
+      > later --> end.
+
+      <div>
+      Block <!-- open
+
+      after --> end.
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      Intro <!-- open
+      - item
+      later --> end.
+
+      <p align="center"></p>
+
+      </span>
+      Tag  end.
+
+      Rule <!-- open
+      _ _ _ _ _
+      later --> end.
+
+      <pre>
+      Code <!-- open </pre>
+      later --> end.
+
+      - <div>
+        Item <!-- open
+      later --> end.
+
+      > Quote  end.
+
+      <div>
+      Block <!-- open
+
+      after --> end.
+    MD
+  end
+
+  it 'removes closed inline comments in nested items, HTML block text lines and quotes' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - item
+        - sub
+          Text <!-- note
+          more --> end.
+
+      <p align="center">
+        <b>x</b> <!-- note
+        more --> end.
+
+      > <!-- note
+      > more
+      > --> end.
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      - item
+        - sub
+          Text  end.
+
+      <p align="center">
+        <b>x</b>  end.
+
+      >  end.
+    MD
+  end
+
+  it 'removes a comment with code in it after a page names a raw HTML tag' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      Put code in a `<script>` tag.
+
+      <!-- Old section:
+
+      ```html
+      <!-- example -->
+      ```
+
+      Old text.
+      -->
+
+      End.
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      Put code in a `<script>` tag.
+
+
+      End.
+    MD
+  end
+
+  it 'removes a comment with code in it that starts a list item' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      1. One
+      2. <!-- Hidden until 2.0:
+
+         ```html
+         <!-- example -->
+         ```
+
+         More steps.
+         -->
+         Two
+      3. Three
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("1. One\n2.\n   Two\n3. Three\n")
+  end
+
+  it 'removes a comment in a nested item on a page with non-ASCII text' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      # Menü
+
+      - Café
+        - Thé
+          vert <!-- note
+          cachée --> chaud
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      # Menü
+
+      - Café
+        - Thé
+          vert  chaud
+    MD
+  end
+
   it 'cleans and expands links outside code with base_url' do
     input_file = File.join(temp_dir, 'test.md')
     config_file = File.join(temp_dir, 'config.yml')
