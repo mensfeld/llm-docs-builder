@@ -218,6 +218,13 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("- a\n\n\n\n\nAfter.\n")
       end
 
+      it 'keeps an indented line after a fence in a blockquote in a list item' do
+        content = "- a\n  > ```\n  > x\n  > ```\n    para text\n"
+        result = transformer.transform(content, remove_code_examples: true)
+
+        expect(result).to eq("- a\n\n    para text\n")
+      end
+
       it 'keeps a shorter fence inside a fenced block as code' do
         content = "```\nx\n``\ny\n```\nAfter.\n"
         result = transformer.transform(content, remove_code_examples: true)
@@ -1691,6 +1698,46 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'after a fence in a list item in a blockquote' => [
           "> - a\n>   ```\n>   x\n>   ```\n>     <!-- c\n>\n> d -->\ne\n", "> - a\n>   ```\n>   x\n>   ```\n>     \ne\n"
         ],
+        'after a fence in a blockquote in a list item' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\nd -->\ne\n", "- a\n  > ```\n  > x\n  > ```\n    \ne\n"
+        ],
+        'after a fence in a blockquote in a list item at the item text column' => [
+          "- a\n  > ```\n  > x\n  > ```\n  <!-- c\n\nd -->\ne\n", "- a\n  > ```\n  > x\n  > ```\n  \ne\n"
+        ],
+        'after a fence in a blockquote in a list item one column past the item text' => [
+          "- a\n  > ```\n  > x\n  > ```\n   <!-- c\n\nd -->\ne\n", "- a\n  > ```\n  > x\n  > ```\n   \ne\n"
+        ],
+        'after a fence in a blockquote in a list item three columns past the item text' => [
+          "- a\n  > ```\n  > x\n  > ```\n     <!-- c\n\nd -->\ne\n", "- a\n  > ```\n  > x\n  > ```\n     \ne\n"
+        ],
+        'after a tilde fence in a blockquote in a list item' => [
+          "- a\n  > ~~~\n  > x\n  > ~~~\n    <!-- c\n\nd -->\ne\n", "- a\n  > ~~~\n  > x\n  > ~~~\n    \ne\n"
+        ],
+        'after a paragraph and a fence in a blockquote in a list item' => [
+          "- a\n  > q\n  > ```\n  > x\n  > ```\n    <!-- c\n\nd -->\ne\n",
+          "- a\n  > q\n  > ```\n  > x\n  > ```\n    \ne\n"
+        ],
+        'after an unclosed fence in a blockquote in a list item' => [
+          "- a\n  > ```\n  > x\n    <!-- c\n\nd -->\ne\n", "- a\n  > ```\n  > x\n    \ne\n"
+        ],
+        'after a fence in a blockquote in an ordered list item' => [
+          "1. a\n   > ```\n   > x\n   > ```\n     <!-- c\n\nd -->\ne\n", "1. a\n   > ```\n   > x\n   > ```\n     \ne\n"
+        ],
+        'after a fence in a blockquote in a list item with CRLF line endings' => [
+          "- a\r\n  > ```\r\n  > x\r\n  > ```\r\n    <!-- c\r\n\r\nd -->\r\ne\r\n",
+          "- a\r\n  > ```\r\n  > x\r\n  > ```\r\n    \r\ne\r\n"
+        ],
+        'after a paragraph in a blockquote in a list item' => [
+          "- a\n  > p\n    <!-- c\n\nd -->\ne\n", "- a\n  > p\n    \ne\n"
+        ],
+        'after a fence in a blockquote in a nested list item' => [
+          "- a\n  - b\n    > ```\n    > x\n    > ```\n      <!-- c\n\nd -->\ne\n",
+          "- a\n  - b\n    > ```\n    > x\n    > ```\n      \ne\n"
+        ],
+        'after a fence in a blockquote in a list item with a wide marker' => [
+          "1.  a\n    > ```\n    > x\n    > ```\n      <!-- c\n\nd -->\ne\n",
+          "1.  a\n    > ```\n    > x\n    > ```\n      \ne\n"
+        ],
         'after a tab-indented fence in a list item' => [
           "- a\n\n\t```\n\tx\n\t```\n    <!-- c\n\nd -->\ne\n", "- a\n\n\t```\n\tx\n\t```\n    \ne\n"
         ],
@@ -1719,6 +1766,30 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
           expect(result).to eq(expected)
         end
+      end
+
+      it 'removes a one-line comment indented past a fence in a blockquote in a list item' do
+        content = "- a\n  > ```\n  > x\n  > ```\n    <!-- c -->\ne\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n  > ```\n  > x\n  > ```\n    \ne\n")
+      end
+
+      it 'keeps a comment indented four columns past a list item after a fence in a blockquote in the item' do
+        content = "- a\n  > ```\n  > x\n  > ```\n      <!-- c\n\nd -->\ne\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'keeps a comment indented past a fence in a nested blockquote in a list item' do
+        content = "- a\n  > q\n  > > ```\n  > > x\n  > > ```\n      <!-- c\n\nd -->\ne\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
       end
 
       {
