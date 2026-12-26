@@ -21,6 +21,10 @@ module LlmDocsBuilder
       # Line that starts a list item
       LIST_ITEM_PATTERN = /\A {0,3}#{LIST_MARKER_PATTERN}(?:[ \t]|\s*\z)/
 
+      # {CodeBlocks::LIST_ITEM_PATTERN} with its indent, its marker and the spaces after the marker captured,
+      # to find where the item's text starts
+      LIST_ITEM_COL_PATTERN = /\A( {0,3})(#{LIST_MARKER_PATTERN})(?:([ \t]+)|(?=\s*\z))/
+
       # Opening sequence of an ATX heading
       ATX_HEADING_MARKER_PATTERN = /\#{1,6}(?=[ \t\r\n]|\z)/
 
@@ -1218,6 +1222,7 @@ module LlmDocsBuilder
       end
 
       private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_MARKER_PATTERN, :LIST_ITEM_PATTERN,
+        :LIST_ITEM_COL_PATTERN,
         :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN,
         :CODE_BLOCK_LINE_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN, :INLINE_CODE_PATTERN,
         :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :HTML_BLOCK_TAGS,
@@ -1321,8 +1326,11 @@ module LlmDocsBuilder
 
       # Replace fenced and indented code blocks
       #
-      # Indented lines count as code only after a blank line and outside lists, where they would otherwise be
-      # paragraph or list item continuations. Code inside blockquotes is detected after the `>` markers.
+      # Indented lines count as code only after a blank line and only four or more columns past the content
+      # that holds them: the page, a blockquote, or a list item's text. A blockquote inside a list item holds
+      # its own content: the item's list does not reach into it, and the item resumes when the quote ends. A
+      # blockquote indented less than the item's text is outside the item and ends its list. Code inside
+      # blockquotes is detected after the `>` markers.
       #
       # @param content [String] markdown content
       # @yieldparam code [String] code block lines without the final line break
@@ -1334,7 +1342,7 @@ module LlmDocsBuilder
         fence = nil
         fence_depth = 0
         depth = 0
-        in_list = false
+        item_cols = []
         prev_blank = true
 
         content.each_line do |line|
@@ -1342,7 +1350,7 @@ module LlmDocsBuilder
           body = quote.empty? ? line : line.delete_prefix(quote)
           prev_blank ||= quote.count('>') > depth
           depth = quote.count('>')
-          fence = nil if depth < fence_depth
+          fence = fit_containers(quote, depth, item_cols, fence, fence_depth)
 
           if fence
             code << line
@@ -1351,21 +1359,21 @@ module LlmDocsBuilder
             next
           end
 
-          if !in_list && (prev_blank || !code.empty?) && indented_code?(body)
+          if indented_code?(body, code, prev_blank, item_cols[depth])
             code << line
             next
           end
 
           if (fence = fence_opening(body))
             fence_depth = depth
-            in_list = in_list_after?(line, body, in_list, prev_blank)
+            item_cols[depth] = item_col_after(line, body, item_cols[depth], prev_blank)
             code << line
             next
           end
 
           out << replace_lines(code, &replacement) << line
           code = +''
-          in_list = in_list_after?(line, body, in_list, prev_blank)
+          item_cols[depth] = item_col_after(line, body, item_cols[depth], prev_blank)
           prev_blank = body.strip.empty?
         end
 
@@ -1394,32 +1402,77 @@ module LlmDocsBuilder
         marker.length >= fence.length && marker.count(fence[0]) == marker.length
       end
 
-      # Check whether a line is indented enough to be code
+      # Check whether a line opens or continues an indented code block
       #
-      # @param line [String] markdown line
-      # @return [Boolean] true for a non-blank line indented by four spaces or a tab
-      def indented_code?(line)
-        line.match?(/\A(?: {4}|\t)\s*\S/)
+      # A block opens only after a blank line and continues while lines stay indented. Inside a list item,
+      # code starts four columns past the item's text; elsewhere, at four columns.
+      #
+      # @param line [String] markdown line without blockquote markers
+      # @param code [String] collected code block lines
+      # @param prev_blank [Boolean] whether the previous line was blank
+      # @param col [Integer, nil] text column of the list item holding the line, nil outside a list item
+      # @return [Boolean] true for a non-blank line four or more columns past the content that holds it
+      def indented_code?(line, code, prev_blank, col)
+        return false unless prev_blank || !code.empty?
+        return line.match?(/\A(?: {4}|\t)\s*\S/) if col.nil?
+
+        pattern = (@indented_code_patterns ||= {})[col] ||= /\A {#{col + 4}}\s*\S/
+        line.match?(pattern)
       end
 
-      # Check whether content after a line is still inside a list
+      # Fit the open containers to a line's blockquote depth
+      #
+      # A fence and the items deeper than the line are closed; a blockquote inside a list item must start at
+      # the item's text column, so a marker indented less is outside the item and ends its list.
+      #
+      # @param quote [String] the line's blockquote markers
+      # @param depth [Integer] the line's blockquote depth
+      # @param item_cols [Array<Integer, nil>] the open item's text column per quote depth
+      # @param fence [String, nil] the open fence
+      # @param fence_depth [Integer] the blockquote depth of the open fence
+      # @return [String, nil] the open fence, nil when the line left its depth
+      def fit_containers(quote, depth, item_cols, fence, fence_depth)
+        fence = nil if depth < fence_depth
+        item_cols.slice!((depth + 1)..) if item_cols.size > depth + 1
+        return fence if quote.empty? || item_cols.empty?
+
+        quote.scan(/( {0,3}> ?)/).each_with_index do |(chunk), level|
+          col = item_cols[level]
+          item_cols[level] = nil if col && chunk[/\A */].length < col
+        end
+        fence
+      end
+
+      # Check the list item holding content after a line
       #
       # A line that is not indented ends the list after a blank line, or right away when it is a heading or a
-      # fence. A line indented before its blockquote markers keeps the list whatever its quoted content
-      # starts: the indentation, not the content, is what holds the line in the item.
+      # fence. A line indented to the item's text keeps the item; a new item marker replaces it with its own.
       #
       # @param line [String] markdown line, with its blockquote markers
       # @param body [String] the line without its blockquote markers
-      # @param in_list [Boolean] whether the previous line was inside a list
+      # @param col [Integer, nil] text column of the open item, nil when no item is open
       # @param prev_blank [Boolean] whether the previous line was blank
-      # @return [Boolean] true when the list continues after this line
-      def in_list_after?(line, body, in_list, prev_blank)
-        return true if body.match?(LIST_ITEM_PATTERN)
-        return in_list if !in_list || body.strip.empty? || body.match?(INDENTED_LINE_PATTERN) ||
-                          line.match?(INDENTED_LINE_PATTERN)
-        return in_list unless prev_blank || body.match?(ATX_HEADING_PATTERN) || fence_opening(body)
+      # @return [Integer, nil] text column of the item holding the next line, nil when no item does
+      def item_col_after(line, body, col, prev_blank)
+        item_col = list_item_col(body)
+        return item_col if item_col
+        return col if col.nil? || body.strip.empty? || body.match?(INDENTED_LINE_PATTERN) ||
+                      line.match?(INDENTED_LINE_PATTERN)
+        return col unless prev_blank || body.match?(ATX_HEADING_PATTERN) || fence_opening(body)
 
-        false
+        nil
+      end
+
+      # Column where the text of a list item line starts
+      #
+      # @param body [String] markdown line without blockquote markers
+      # @return [Integer, nil] marker indent, marker width and the spaces after it (an empty item counts as
+      #   one), nil when the line does not start a list item
+      def list_item_col(body)
+        item = body.match(LIST_ITEM_COL_PATTERN)
+        return unless item
+
+        item[1].length + item[2].length + (item[3] ? [item[3].length, 4].min : 1)
       end
 
       # Replace collected code lines, keeping the final line break
