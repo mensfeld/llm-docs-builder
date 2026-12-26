@@ -561,7 +561,7 @@ module LlmDocsBuilder
           return true if @scanner.match?(MARKER_TEXT_LINE_PATTERN)
           return false unless @scan_line_start > @chunk_start + 1 && @scanner.match?(INDENTED_TEXT_PATTERN)
 
-          @scanner.pos = (@text.byterindex("\n", @scan_line_start - 2) || -1) + 1
+          @scanner.pos = (@text.byterindex("\n", char_start(@scan_line_start - 2)) || -1) + 1
           return false if @scanner.pos < @removed_until
 
           !@scanner.match?(MARKER_TEXT_LINE_PATTERN).nil?
@@ -659,12 +659,21 @@ module LlmDocsBuilder
           @next_blank_line = @text.byteindex(@blank_line, @scan_line_start) || @text.bytesize
         end
 
+        # The start of the character a byte offset is in, as `byterindex` raises inside of a multibyte character
+        #
+        # @param offset [Integer] byte offset in the content
+        # @return [Integer] byte offset of the character's first byte
+        def char_start(offset)
+          offset -= 1 while offset.positive? && @text.getbyte(offset) & 0xC0 == 0x80
+          offset
+        end
+
         # The last empty line before a byte offset
         #
         # @param offset [Integer] byte offset to search back from
         # @return [Integer, nil] byte offset of the break before the empty line, nil when there is none
         def blank_line_before(offset)
-          @text.byterindex(@blank_line, offset - 1) if offset.positive?
+          @text.byterindex(@blank_line, char_start(offset - 1)) if offset.positive?
         end
 
         # The start of the line after an empty one

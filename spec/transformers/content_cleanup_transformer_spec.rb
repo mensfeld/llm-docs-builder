@@ -1326,6 +1326,36 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       end
 
       {
+        'a line ending with a two-byte letter' => [
+          "- Café\n  - é\n    text <!-- a\n    b --> c\n", "- Café\n  - é\n    text  c\n"
+        ],
+        'a line ending with an emoji' => [
+          "- Café\n  - 😀\n    text <!-- a\n    b --> c\n", "- Café\n  - 😀\n    text  c\n"
+        ]
+      }.each do |name, (content, expected)|
+        it "removes an inline comment in a nested item after #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(expected)
+        end
+      end
+
+      {
+        'a paragraph ending with a two-byte letter' => [
+          "Café\n\n  - x <!-- a\n- b --> c\n", "Café\n\n  - x <!-- a\n- b --> c\n"
+        ],
+        'a paragraph ending with an emoji' => [
+          "C😀\n\n  - x <!-- a\n- b --> c\n", "C😀\n\n  - x <!-- a\n- b --> c\n"
+        ]
+      }.each do |name, (content, expected)|
+        it "keeps an unclosed inline comment after #{name} as text" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(expected)
+        end
+      end
+
+      {
         'an HTML block that the comment line closes' => ["<pre>\n<!-- a </pre>\n"],
         'a CDATA block' => ["<![CDATA[\n<!-- a\n"],
         'a pre block after a tag named in a text line' => ["Use the <pre> tag.\n\n<pre>\n<!-- a\n"],
