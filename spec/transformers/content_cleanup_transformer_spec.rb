@@ -1950,6 +1950,38 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq(content)
       end
 
+      it 'removes a comment on a line shallower than the item that only continues it lazily' do
+        content = "> - b\n para\n >     code <!-- c -->\n > e\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("> - b\n para\n >     code \n > e\n")
+      end
+
+      it 'keeps a comment in code in a blockquote reopened after a blank line ends a lazy item' do
+        content = "> - b\n para\n\n >     code <!-- c -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'keeps a comment in code after a heading interrupts a lazily continued item' do
+        content = "  > - b\n# H\n >     code <!-- c -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'keeps a comment in a fence that interrupts a lazily continued item' do
+        content = "> - b\n para\n > ```\n > <!-- c -->\n > ```\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
       {
         'in a blockquote' => "> Type <!-- open.\n>\n> Write `<!-- note -->` here.\n",
         'with CRLF line endings' => "Type <!-- open.\r\n\r\nWrite `<!-- note -->` here.\r\n"

@@ -1345,9 +1345,9 @@ module LlmDocsBuilder
         content.each_line do |line|
           quote = line.start_with?('>', ' ') ? line[BLOCKQUOTE_PREFIX_PATTERN] : ''
           body = quote.empty? ? line : line.delete_prefix(quote)
+          fence, col = fit_containers(quote, item_cols, fence, fence_depth, prev_blank)
           prev_blank ||= quote.count('>') > depth
           depth = quote.count('>')
-          fence = fit_containers(quote, depth, item_cols, fence, fence_depth)
 
           if fence
             code << line
@@ -1356,21 +1356,21 @@ module LlmDocsBuilder
             next
           end
 
-          if indented_code?(body, code, prev_blank, item_cols[depth])
+          if indented_code?(body, code, prev_blank, col)
             code << line
             next
           end
 
           if (fence = fence_opening(body))
             fence_depth = depth
-            item_cols[depth] = item_col_after(body, item_cols[depth], prev_blank)
+            set_item_col(item_cols, depth, item_col_after(body, col, prev_blank))
             code << line
             next
           end
 
           out << replace_lines(code, &replacement) << line
           code = +''
-          item_cols[depth] = item_col_after(body, item_cols[depth], prev_blank)
+          set_item_col(item_cols, depth, item_col_after(body, col, prev_blank))
           prev_blank = body.strip.empty?
         end
 
@@ -1419,25 +1419,45 @@ module LlmDocsBuilder
 
       # Fit the open containers to a line's blockquote depth
       #
-      # A fence and the items deeper than the line are closed; a blockquote inside a list item must start at
-      # the item's text column, so a marker indented less is outside the item and ends its list.
+      # A fence deeper than the line is closed, and so are the items deeper than it once the line can no
+      # longer continue the open paragraph lazily. A blockquote inside a list item must start at the item's
+      # text column, so a marker indented less is outside the item, ends its list, and closes the items
+      # nested in it.
       #
       # @param quote [String] the line's blockquote markers
-      # @param depth [Integer] the line's blockquote depth
       # @param item_cols [Array<Integer, nil>] the open item's text column per quote depth
       # @param fence [String, nil] the open fence
       # @param fence_depth [Integer] the blockquote depth of the open fence
-      # @return [String, nil] the open fence, nil when the line left its depth
-      def fit_containers(quote, depth, item_cols, fence, fence_depth)
+      # @param prev_blank [Boolean] whether the previous line was blank
+      # @return [Array(String, nil, Integer, nil)] the open fence, nil when the line left its depth, and
+      #   the column of the nearest open item at or below the line's depth, nil when no item holds it
+      def fit_containers(quote, item_cols, fence, fence_depth, prev_blank)
+        depth = quote.count('>')
         fence = nil if depth < fence_depth
-        item_cols.slice!((depth + 1)..) if item_cols.size > depth + 1
-        return fence if quote.empty? || item_cols.empty?
+        item_cols.slice!((depth + 1)..) if prev_blank && item_cols.size > depth + 1
+        unless quote.empty? || item_cols.empty?
+          quote.scan(/( {0,3}> ?)/).each_with_index do |(chunk), level|
+            col = item_cols[level]
+            next unless col && chunk[/\A */].length < col
 
-        quote.scan(/( {0,3}> ?)/).each_with_index do |(chunk), level|
-          col = item_cols[level]
-          item_cols[level] = nil if col && chunk[/\A */].length < col
+            item_cols[level] = nil
+            item_cols.slice!((level + 1)..) if prev_blank
+          end
         end
-        fence
+        [fence, item_cols[depth..].to_a.compact.first]
+      end
+
+      # Record the item holding the next line
+      #
+      # A line that ends the list also closes the items deeper than it: it cannot continue them lazily.
+      #
+      # @param item_cols [Array<Integer, nil>] the open item's text column per quote depth
+      # @param depth [Integer] the line's blockquote depth
+      # @param col [Integer, nil] text column of the item holding the next line, nil when no item does
+      # @return [void]
+      def set_item_col(item_cols, depth, col)
+        item_cols[depth] = col
+        item_cols.slice!((depth + 1)..) unless col
       end
 
       # Check the list item holding content after a line
