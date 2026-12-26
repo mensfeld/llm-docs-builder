@@ -128,6 +128,9 @@ module LlmDocsBuilder
       # The same after a line break
       LEADING_TAG_LINE_PATTERN = /\n#{LEADING_TAG_PATTERN}/
 
+      # A line that starts with a space or a tab, an indented line
+      INDENTED_LINE_PATTERN = /\A[ \t]/
+
       # Text after leading whitespace, a line that cannot start a block
       INDENTED_TEXT_PATTERN = /[ \t]+#{TEXT_START_PATTERN}/
 
@@ -1226,7 +1229,7 @@ module LlmDocsBuilder
         :QUOTED_TEXT_RUN_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
         :FAST_STOP_LINE_PATTERN, :QUOTED_COMMENT_LINE_PATTERN, :ITEM_COMMENT_PATTERN, :HTML_BLOCK_CHUNK_PATTERN,
         :BLANK_OR_SPACES_LINE_PATTERN, :LINE_PREFIX_PATTERN, :LEADING_TAG_PATTERN, :LEADING_TAG_LINE_PATTERN,
-        :INDENTED_TEXT_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
+        :INDENTED_LINE_PATTERN, :INDENTED_TEXT_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
 
       private
 
@@ -1355,14 +1358,14 @@ module LlmDocsBuilder
 
           if (fence = fence_opening(body))
             fence_depth = depth
-            in_list = in_list_after?(body, in_list, prev_blank)
+            in_list = in_list_after?(line, body, in_list, prev_blank)
             code << line
             next
           end
 
           out << replace_lines(code, &replacement) << line
           code = +''
-          in_list = in_list_after?(body, in_list, prev_blank)
+          in_list = in_list_after?(line, body, in_list, prev_blank)
           prev_blank = body.strip.empty?
         end
 
@@ -1402,16 +1405,19 @@ module LlmDocsBuilder
       # Check whether content after a line is still inside a list
       #
       # A line that is not indented ends the list after a blank line, or right away when it is a heading or a
-      # fence.
+      # fence. A line indented before its blockquote markers keeps the list whatever its quoted content
+      # starts: the indentation, not the content, is what holds the line in the item.
       #
-      # @param line [String] markdown line
+      # @param line [String] markdown line, with its blockquote markers
+      # @param body [String] the line without its blockquote markers
       # @param in_list [Boolean] whether the previous line was inside a list
       # @param prev_blank [Boolean] whether the previous line was blank
       # @return [Boolean] true when the list continues after this line
-      def in_list_after?(line, in_list, prev_blank)
-        return true if line.match?(LIST_ITEM_PATTERN)
-        return in_list if !in_list || line.strip.empty? || line.match?(/\A[ \t]/)
-        return in_list unless prev_blank || line.match?(ATX_HEADING_PATTERN) || fence_opening(line)
+      def in_list_after?(line, body, in_list, prev_blank)
+        return true if body.match?(LIST_ITEM_PATTERN)
+        return in_list if !in_list || body.strip.empty? || body.match?(INDENTED_LINE_PATTERN) ||
+                          line.match?(INDENTED_LINE_PATTERN)
+        return in_list unless prev_blank || body.match?(ATX_HEADING_PATTERN) || fence_opening(body)
 
         false
       end

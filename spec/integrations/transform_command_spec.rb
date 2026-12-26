@@ -316,6 +316,61 @@ RSpec.describe 'transform command' do
     MD
   end
 
+  it 'removes a comment after a fenced block in a blockquote in a list item' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - a
+        > ```
+        > x
+        > ```
+          <!-- hidden
+
+          gone -->
+      Keep.
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("- a\n  > ```\n  > x\n  > ```\n\nKeep.\n")
+  end
+
+  it 'keeps an indented line after a fenced block in a blockquote in a list item' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - a
+        > ```
+        > x
+        > ```
+          para text
+    MD
+
+    File.write(config_file, "remove_code_examples: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("- a\n\n    para text\n")
+  end
+
   it 'ends unclosed inline comments at HTML block and lazy blockquote ends' do
     input_file = File.join(temp_dir, 'test.md')
     config_file = File.join(temp_dir, 'config.yml')
