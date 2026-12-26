@@ -629,7 +629,7 @@ module LlmDocsBuilder
             end
 
             @scanner.pos = found
-            if @code_blocks[@scanner.check(CODE_BLOCK_LINE_PATTERN)[1].to_i].to_s.include?('-->')
+            if @code_blocks[@scanner.check(CODE_BLOCK_LINE_PATTERN)[/\d+/].to_i].to_s.include?('-->')
               @hole = found
               return found
             end
@@ -1015,7 +1015,7 @@ module LlmDocsBuilder
         # @return [void]
         def read_placeholder_line
           @scanner.pos = @line_start
-          code = @code_blocks[@scanner.check(CODE_BLOCK_LINE_PATTERN)[1].to_i].to_s
+          code = @code_blocks[@scanner.check(CODE_BLOCK_LINE_PATTERN)[/\d+/].to_i].to_s
           stand_in = code[/\A[^\r\n]*/]
           @scan = stand_in
           @scan_end = stand_in.bytesize

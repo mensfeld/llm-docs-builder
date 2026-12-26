@@ -1355,6 +1355,34 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         end
       end
 
+      plain = "```\nputs 1\n```\n\n" * 10
+      holds = "```\na --> b\n```\n\n" * 10
+      {
+        'in the bullet item it starts after ten code blocks' => [
+          "#{plain}- <!-- a\n\n  ```\n  c\n  ```\n  -->\n- d\n", "#{plain}- \n- d\n"
+        ],
+        'in a p block after the eleventh code block' => [
+          "#{holds}<p>x <!-- a\n```\nb\n```\n--> d\n", "#{holds}<p>x  d\n"
+        ],
+        'in a pre block after the eleventh code block' => [
+          "#{holds}<pre>\nx <!-- a\n\n```\nb\n```\n--> c\n</pre>\n", "#{holds}<pre>\nx  c\n</pre>\n"
+        ]
+      }.each do |name, (content, expected)|
+        it "removes a comment closed #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(expected)
+        end
+      end
+
+      it 'keeps a comment in a p block before a hidden closer in the eleventh code block as text' do
+        content = "#{plain}<p>x <!-- a\n```\nb --> c\n```\n--> d\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
       {
         'an HTML block that the comment line closes' => ["<pre>\n<!-- a </pre>\n"],
         'a CDATA block' => ["<![CDATA[\n<!-- a\n"],
