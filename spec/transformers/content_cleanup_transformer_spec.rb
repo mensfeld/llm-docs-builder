@@ -2141,11 +2141,11 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       end
 
       it 'keeps a comment in indented code with a closed comment and a deeper line' do
-        content = "- a\n  > ```\n  > x\n  > ```\n    <!-- c -->\n      code\n"
+        content = "- a\n  > ```\n  > x\n  > ```\n    <!-- c -->\n      code <!-- X -->\n"
 
         result = transformer.transform(content, remove_comments: true)
 
-        expect(result).to eq("- a\n  > ```\n  > x\n  > ```\n    \n      code\n")
+        expect(result).to eq("- a\n  > ```\n  > x\n  > ```\n    \n      code <!-- X -->\n")
       end
 
       it 'removes the indented code with a closed comment and a deeper line' do
@@ -2153,7 +2153,115 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
         result = transformer.transform(content, remove_code_examples: true)
 
-        expect(result).to eq("- a\n\n    <!-- c -->\n      code\n")
+        expect(result).to eq("- a\n\n    <!-- c -->\n\n")
+      end
+
+      # What the scan does with the lines a kept comment reaches: the closer line is passed as text
+      # and the line after it is scanned again, so a fence there opens code and indented lines past
+      # the item become code. Each entry pins both modes.
+      {
+        'a fence after the closer line of a comment that spans the item text' => [
+          "- a\n  > q\n\n    <!-- c\n    w1 `x\nd2 -->\n```\nw4\n",
+          "- a\n  > q\n\n    \n```\nw4\n",
+          "- a\n  > q\n\n    <!-- c\n    w1 `x\nd2 -->\n\n"
+        ],
+        'a list item after a passed closer line' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c -->\n- b1\n  </pre>\n\n    d4 -->\n  - b5\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \n- b1\n  </pre>\n\n    d4 -->\n  - b5\n",
+          "- a\n\n    <!-- c -->\n- b1\n  </pre>\n\n    d4 -->\n  - b5\n"
+        ],
+        'indented code after a blank line that follows a closed comment run' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c -->\n\n      w2\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \n\n      w2\n",
+          "- a\n\n    <!-- c -->\n\n\n"
+        ],
+        'a refused run closed by its own line ends the item' => [
+          "- a\n  > q\n\n      w0\n    - b1\n    ---\n\n\n    - b5\n",
+          "- a\n  > q\n\n      w0\n    - b1\n    ---\n\n\n    - b5\n",
+          "- a\n  > q\n\n\n\n\n\n"
+        ],
+        'an HTML block opened before the list ends at its blank line' => [
+          "<div>\n\n- a\n  > q\n\n    HID1 <!-- X -->\n",
+          "<div>\n\n- a\n  > q\n\n    HID1 \n",
+          "<div>\n\n- a\n  > q\n\n    HID1 <!-- X -->\n"
+        ],
+        'an HTML comment block opened before the list ends at its closer' => [
+          "<!-- c\nd -->\n- a\n  > q\n\n    HID1 <!-- X -->\n",
+          "\n- a\n  > q\n\n    HID1 \n",
+          "<!-- c\nd -->\n- a\n  > q\n\n    HID1 <!-- X -->\n"
+        ],
+        'a run whose comment nests another opener' => [
+          "- a\n  > q\n\n    <!-- c\n    <!-- c -->\n",
+          "- a\n  > q\n\n    <!-- c\n    <!-- c -->\n",
+          "- a\n  > q\n\n\n"
+        ],
+        'a closer line outside the quote depth of the comment' => [
+          "> - a\n>   > ```\n>   > x\n>   > ```\n>     <!-- c0\n\n    d2 -->\n",
+          "> - a\n>   > ```\n>   > x\n>   > ```\n>     <!-- c0\n\n    d2 -->\n",
+          "> - a\n\n\n\n"
+        ],
+        'a fence line that carries the comment closer' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\n``` -->\nHID1 <!-- X -->\n```\nend\n",
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\n``` -->\nHID1 <!-- X -->\n```\nend\n",
+          "- a\n\n\n\nend\n"
+        ],
+        'a line that opens a new comment before the closer' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\n  <!-- e\n  d -->\nend\n",
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\n  \nend\n",
+          "- a\n\n\n  <!-- e\n  d -->\nend\n"
+        ],
+        'a quoted line inside an open comment run' => [
+          "- a\n  > ```\n  > x\n    <!-- c0\n  > w1\nd -->\n",
+          "- a\n  > ```\n  > x\n    <!-- c0\n  > w1\nd -->\n",
+          "- a\n\n  > w1\nd -->\n"
+        ],
+        'a plain text run with an unclosed inline comment' => [
+          "- a\n  > ```\n  > x\n  > ```\n    para <!-- c\n\nw1 -->\n",
+          "- a\n  > ```\n  > x\n  > ```\n    para <!-- c\n\nw1 -->\n",
+          "- a\n\n\nw1 -->\n"
+        ],
+        'a heading line deeper than the item column' => [
+          "- a\n  > ```\n  > x\n  > ```\n    para\n      # H\n      HID1 <!-- X -->\n",
+          "- a\n  > ```\n  > x\n  > ```\n    para\n      # H\n      HID1 \n",
+          "- a\n\n    para\n      # H\n      HID1 <!-- X -->\n"
+        ],
+        'a fence opened on the line after a closed comment run' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c -->\n```sh\nmake HID <!-- X -->\n```\n\nAfter one.\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \n```sh\nmake HID <!-- X -->\n```\n\nAfter one.\n",
+          "- a\n\n    <!-- c -->\n\n\nAfter one.\n"
+        ],
+        'a fence opened after the closer of a comment run' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\nd -->\n```sh\nmake HID <!-- X -->\n```\n\nAfter one.\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \n```sh\nmake HID <!-- X -->\n```\n\nAfter one.\n",
+          "- a\n\n    <!-- c\n\nd -->\n\n\nAfter one.\n"
+        ],
+        'indented code after a passed closer outside the item' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\nd -->\n\n    code HID <!-- X -->\n\nend\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \n\n    code HID <!-- X -->\n\nend\n",
+          "- a\n\n    <!-- c\n\nd -->\n\n\n\nend\n"
+        ],
+        'a deeper code line right after a closed comment run' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c -->\n      code HID <!-- X -->\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \n      code HID <!-- X -->\n",
+          "- a\n\n    <!-- c -->\n\n"
+        ],
+        'indented code after text and a blank line past a closed comment run' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c -->\nout\n\n    code HID <!-- X -->\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \nout\n\n    code HID <!-- X -->\n",
+          "- a\n\n    <!-- c -->\nout\n\n\n"
+        ]
+      }.each do |name, (content, comment_expected, code_expected)|
+        it "keeps the comment run #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(comment_expected)
+        end
+
+        it "removes the indented code #{name}" do
+          result = transformer.transform(content, remove_code_examples: true)
+
+          expect(result).to eq(code_expected)
+        end
       end
 
       it 'keeps a comment in indented code after a comment that spans the item start' do

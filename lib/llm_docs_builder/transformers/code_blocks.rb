@@ -1363,6 +1363,13 @@ module LlmDocsBuilder
         run = Run.new(+'', [], 0, '', 0, 0, false, 0, nil)
         was_code = false
         offset = 0
+        pass_held = lambda do |line, body|
+          run.passing -= 1
+          out << line
+          in_list = in_list_after?(body, in_list, prev_blank, !body.match(ITEM_PUSH_PATTERN).nil?)
+          prev_blank = body.strip.empty?
+          was_code = false
+        end
 
         content.each_line do |line|
           offset += line.bytesize if rescuing
@@ -1371,15 +1378,6 @@ module LlmDocsBuilder
           prev_blank ||= quote.count('>') > depth
           depth = quote.count('>')
           fence = nil if depth < fence_depth
-
-          if rescuing && run.passing.positive?
-            run.passing -= 1
-            out << line
-            in_list = in_list_after?(body, in_list, prev_blank, !body.match(ITEM_PUSH_PATTERN).nil?)
-            prev_blank = body.strip.empty?
-            was_code = false
-            next
-          end
 
           popped = false
           unless items.empty?
@@ -1390,6 +1388,11 @@ module LlmDocsBuilder
               items.pop
               popped = true
             end
+          end
+
+          if rescuing && run.passing.positive?
+            pass_held.call(line, body)
+            next
           end
 
           if fence
@@ -1428,6 +1431,10 @@ module LlmDocsBuilder
           if rescuing
             refused = run.bodies.empty? ? nil : settle_run(run, content, out, code, &replacement)
             items.pop if refused
+            if run.passing.positive?
+              pass_held.call(line, body)
+              next
+            end
             guard = body.match?(ITEM_HTML_GUARD_PATTERN)
             item = guard ? body.match(ITEM_PUSH_PATTERN) : nil
             if run.blocked
@@ -1525,7 +1532,7 @@ module LlmDocsBuilder
         nested = text.index('<!--', open + 4)
         return nil if nested && nested < close
 
-        run.bodies.size
+        0
       end
 
       # Count the lines an open comment reaches, from just past its run

@@ -628,6 +628,55 @@ RSpec.describe 'transform command' do
     expect(File.read(output_file)).to eq("- Step 1\n  > ```\n  > config\n  > ```\n\n\nImportant text stays.\n")
   end
 
+  it 'keeps the text after a fence that follows a kept comment in a list item with remove_code_examples' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      Step:
+
+      - Edit the config:
+
+        > Note: back it up.
+
+          <!-- TODO: screenshot -->
+      ```sh
+      make install
+      ```
+
+      Then restart.
+    MD
+
+    File.write(config_file, <<~YAML)
+      remove_comments: false
+      remove_code_examples: true
+    YAML
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expected = <<~MD
+      Step:
+
+      - Edit the config:
+
+        > Note: back it up.
+
+          <!-- TODO: screenshot -->
+
+
+      Then restart.
+    MD
+
+    expect(File.read(output_file)).to eq(expected)
+  end
+
   it 'ends unclosed inline comments at HTML block and lazy blockquote ends' do
     input_file = File.join(temp_dir, 'test.md')
     config_file = File.join(temp_dir, 'config.yml')
