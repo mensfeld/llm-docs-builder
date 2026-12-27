@@ -1323,11 +1323,12 @@ module LlmDocsBuilder
 
       # Replace fenced and indented code blocks
       #
-      # Indented lines count as code only after a blank line and only four or more columns past the content
-      # that holds them: the page, a blockquote, or a list item's text. A blockquote inside a list item holds
-      # its own content: the item's list does not reach into it, and the item resumes when the quote ends. A
-      # blockquote indented less than the item's text is outside the item and ends its list. Code inside
-      # blockquotes is detected after the `>` markers.
+      # Indented lines count as code only after a blank line and outside lists, where they would otherwise be paragraph
+      # or list item continuations. A blockquote inside a list item holds its own content: the item's list does not
+      # reach into it, and resumes when the quote ends. Once a fence closed inside such a quote, the lines after it are
+      # measured against the item's text column: up to three columns past it they belong to the item, four or more
+      # columns past it are indented code, until a line ends the item. A blockquote indented less than the item's text
+      # is outside the item and does not hold its list. Code inside blockquotes is detected after the `>` markers.
       #
       # @param content [String] markdown content
       # @yieldparam code [String] code block lines without the final line break
@@ -1337,44 +1338,130 @@ module LlmDocsBuilder
         out = +''
         code = +''
         fence = nil
-        fence_depth = 0
-        depth = 0
-        item_cols = []
+        fence_depth = depth = 0
+        item_col = quoted_col = nil
+        held_items = []
         prev_blank = true
+        prev_lazy = false
+        frozen = false
 
         content.each_line do |line|
           quote = line.start_with?('>', ' ') ? line[BLOCKQUOTE_PREFIX_PATTERN] : ''
           body = quote.empty? ? line : line.delete_prefix(quote)
-          col = fit_items(quote, item_cols, prev_blank)
-          prev_blank = true if depth < (depth = quote.count('>'))
-          fence = nil if depth < fence_depth
+          was_lazy = prev_lazy
+          prev_lazy = quote.empty? && line.match?(/\A[ \t]+\S/)
+          new_depth = quote.count('>')
+          prev_blank ||= new_depth > depth
+          fence = nil if new_depth < fence_depth
+          if new_depth != depth
+            quoted_col =
+              if new_depth > depth
+                park_items(quote, depth, new_depth, item_col, held_items)
+              else
+                hand_back(depth, new_depth, held_items, quoted_col)
+              end
+            frozen = held_items.last == false
+            depth = new_depth
+          end
+          col = quoted_col
 
           if fence
             code << line
-            fence = nil if depth == fence_depth && closing_fence?(body, fence)
+            if depth == fence_depth && closing_fence?(body, fence)
+              arm_held(held_items, fence_depth)
+              fence = nil
+            end
             prev_blank = true
             next
           end
 
-          if indented_code?(body, code, prev_blank, col)
+          if holds_line?(item_col, col, frozen, was_lazy) && (prev_blank || !code.empty?) &&
+             indented_code?(body, col)
             code << line
             next
           end
 
+          quoted_col = item_col_after(body, quoted_col, prev_blank) if quoted_col && !body.strip.empty?
+          new_col = item_col_after(body, item_col, prev_blank)
+          item_col = new_col if !frozen || new_col.nil?
+
           if (fence = fence_opening(body))
             fence_depth = depth
-            set_item_col(item_cols, depth, item_col_after(body, col, prev_blank))
             code << line
             next
           end
 
           out << replace_lines(code, &replacement) << line
           code = +''
-          set_item_col(item_cols, depth, item_col_after(body, col, prev_blank))
-          prev_blank = body.strip.empty?
+          prev_blank = body.strip.empty? || (col && atx_heading?(body, col))
         end
 
         out << replace_lines(code, &replacement)
+      end
+
+      # Park the open item as each new blockquote opens, and end its list for the lines outside
+      #
+      # A quote whose marker sits at or past the open item's text column holds that item: its column is parked as a
+      # candidate, not yet armed. Any other quote does not hold the item.
+      #
+      # @param quote [String] the line's blockquote markers
+      # @param depth [Integer] the previous quote depth
+      # @param new_depth [Integer] the new quote depth
+      # @param item_col [Integer, nil] text column of the open item, nil when no item is open
+      # @param held_items [Array] the per-level hold state
+      # @return [nil] no column measures the lines outside the quotes
+      def park_items(quote, depth, new_depth, item_col, held_items)
+        (depth...new_depth).each do |level|
+          if item_col && quote_marker_col(quote, level) >= item_col
+            held_items.push([item_col, false])
+          else
+            held_items.push(item_col ? false : nil)
+          end
+        end
+        nil
+      end
+
+      # Hand back the column of the item whose quote closed, as quotes close
+      #
+      # Only the item that held the innermost closed quote hands back its column, and only once a fence closed inside
+      # that quote: the fence is what ends the item's list, and the column measures the lines after the quote.
+      #
+      # @param depth [Integer] the previous quote depth
+      # @param new_depth [Integer] the new quote depth
+      # @param held_items [Array] the per-level hold state
+      # @param quoted_col [Integer, nil] the column currently measuring lines outside the quotes
+      # @return [Integer, nil] the column measuring lines outside the quotes now
+      def hand_back(depth, new_depth, held_items, quoted_col)
+        (depth - 1).downto(new_depth) do |level|
+          held = held_items.pop
+          return held[0] if level == new_depth && held.is_a?(Array) && held[1]
+        end
+        quoted_col
+      end
+
+      # Arm the items held by the quotes a fence closed inside
+      #
+      # From there on their columns measure the lines after the quote.
+      #
+      # @param held_items [Array] the per-level hold state
+      # @param fence_depth [Integer] the depth the fence was opened at
+      # @return [void]
+      def arm_held(held_items, fence_depth)
+        held_items.each_with_index { |held, i| held[1] = true if held.is_a?(Array) && i < fence_depth }
+      end
+
+      # Check whether the open content reaches a line's indentation
+      #
+      # An open item reaches every line; a column handed back by a closed quote reaches its lines; a quote that does
+      # not hold the item cuts it off, unless the line only lazily continues a paragraph the quote could not enter.
+      #
+      # @param item_col [Integer, nil] text column of the open item, nil when no item is open
+      # @param col [Integer, nil] column of the item whose quote ended, nil otherwise
+      # @param frozen [Boolean] whether the line sits in a quote that does not hold the item
+      # @param was_lazy [Boolean] whether the previous line only lazily continued a paragraph
+      # @return [Boolean] true when no quote cuts the line off from the content holding it
+      def holds_line?(item_col, col, frozen, was_lazy)
+        item_col.nil? || col || (frozen && !was_lazy)
       end
 
       # Fence of a line that opens a fenced code block
@@ -1399,79 +1486,56 @@ module LlmDocsBuilder
         marker.length >= fence.length && marker.count(fence[0]) == marker.length
       end
 
-      # Check whether a line opens or continues an indented code block
+      # Check whether a line is indented enough to be code
       #
-      # A block opens only after a blank line and continues while lines stay indented. Inside a list item,
-      # code starts four columns past the item's text; elsewhere, at four columns.
+      # Outside a list item a line is code from four columns. After a blockquote that belonged to a list
+      # item, code starts only four columns past the item's text.
       #
       # @param line [String] markdown line without blockquote markers
-      # @param code [String] collected code block lines
-      # @param prev_blank [Boolean] whether the previous line was blank
-      # @param col [Integer, nil] text column of the list item holding the line, nil outside a list item
+      # @param col [Integer, nil] text column of the item whose blockquote just ended, nil otherwise
       # @return [Boolean] true for a non-blank line four or more columns past the content that holds it
-      def indented_code?(line, code, prev_blank, col)
-        return false unless prev_blank || !code.empty?
+      def indented_code?(line, col)
         return line.match?(/\A(?: {4}|\t)\s*\S/) if col.nil?
 
         pattern = (@indented_code_patterns ||= {})[col] ||= /\A {#{col + 4}}\s*\S/
         line.match?(pattern)
       end
 
-      # Fit the open items to a line's blockquote depth
+      # Check whether a line is an ATX heading
       #
-      # The items deeper than the line are closed once the line can no longer continue the open paragraph
-      # lazily. A blockquote inside a list item must start at the item's text column, so a marker indented
-      # less is outside the item, ends its list, and closes the items nested in it.
+      # Outside a list a heading is indented by at most three columns. After a blockquote that belonged to a
+      # list item, the heading may sit on the item's text column plus three.
       #
-      # @param quote [String] the line's blockquote markers
-      # @param item_cols [Array<Integer, nil>] the open item's text column per quote depth
-      # @param prev_blank [Boolean] whether the previous line was blank
-      # @return [Integer, nil] the column of the nearest open item at or below the line's depth, nil when
-      #   no item holds the line
-      def fit_items(quote, item_cols, prev_blank)
-        return if item_cols.empty?
+      # @param body [String] the line without its blockquote markers
+      # @param col [Integer, nil] text column of the item whose blockquote just ended, nil otherwise
+      # @return [Boolean] true when the line opens an ATX heading
+      def atx_heading?(body, col)
+        return body.match?(ATX_HEADING_PATTERN) if col.nil?
 
-        depth = quote.count('>')
-        item_cols.slice!((depth + 1)..) if prev_blank && item_cols.size > depth + 1
-        unless quote.empty? || item_cols.empty?
-          quote.scan(/( {0,3}> ?)/).each_with_index do |(chunk), level|
-            col = item_cols[level]
-            next unless col && chunk.index('>') < col
-
-            item_cols[level] = nil
-            item_cols.slice!((level + 1)..) if prev_blank
-          end
-        end
-        held = nil
-        index = depth
-        while held.nil? && index < item_cols.size
-          held = item_cols[index]
-          index += 1
-        end
-        held
+        pattern = (@atx_heading_patterns ||= {})[col] ||= /\A {0,#{col + 3}}#{ATX_HEADING_MARKER_PATTERN}/
+        body.match?(pattern)
       end
 
-      # Record the item holding the next line
+      # Column of a blockquote marker inside the content that holds it
       #
-      # A line that ends the list also closes the items deeper than it: it cannot continue them lazily.
-      #
-      # @param item_cols [Array<Integer, nil>] the open item's text column per quote depth
-      # @param depth [Integer] the line's blockquote depth
-      # @param col [Integer, nil] text column of the item holding the next line, nil when no item does
-      # @return [void]
-      def set_item_col(item_cols, depth, col)
-        if col
-          item_cols[depth] = col
-        elsif item_cols.size > depth
-          item_cols.slice!(depth..)
+      # @param quote [String] the line's blockquote markers
+      # @param level [Integer] which marker to measure, 0 for the first
+      # @return [Integer] the columns before the marker within its level's content
+      def quote_marker_col(quote, level)
+        pos = 0
+        col = 0
+        (level + 1).times do
+          marker = quote.index('>', pos)
+          col = marker - pos
+          pos = quote[marker + 1] == ' ' ? marker + 2 : marker + 1
         end
+        col
       end
 
       # Check the list item holding content after a line
       #
-      # A line that does not reach the item's text ends the list after a blank line, or right away when it is
-      # a heading or a fence. A line indented to the item's text keeps the item; a new item marker replaces
-      # it with its own.
+      # A new item marker starts an item and gives its own text column. A line that is not indented ends the
+      # list after a blank line, or right away when it is a heading or a fence.
       #
       # @param body [String] the line without its blockquote markers
       # @param col [Integer, nil] text column of the open item, nil when no item is open
@@ -1480,19 +1544,10 @@ module LlmDocsBuilder
       def item_col_after(body, col, prev_blank)
         item_col = list_item_col(body)
         return item_col if item_col
-        return col if col.nil? || body.strip.empty?
-        return col if body.match?(reaching_pattern(col))
+        return col if col.nil? || body.strip.empty? || body.match?(/\A[ \t]/)
         return col unless prev_blank || body.match?(ATX_HEADING_PATTERN) || fence_opening(body)
 
         nil
-      end
-
-      # Pattern for a line indented to a list item's text column
-      #
-      # @param col [Integer] the item's text column
-      # @return [Regexp] a pattern for a tab or the column's spaces at the line start
-      def reaching_pattern(col)
-        (@reaching_patterns ||= {})[col] ||= /\A(?: {#{col},}|\t)/
       end
 
       # Column where the text of a list item line starts

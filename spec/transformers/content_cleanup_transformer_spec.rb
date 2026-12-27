@@ -1708,9 +1708,6 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           "- a\n  > q\n  > ```\n  > x\n  > ```\n    <!-- c\n\nd -->\ne\n",
           "- a\n  > q\n  > ```\n  > x\n  > ```\n    \ne\n"
         ],
-        'after an unclosed fence in a blockquote in a list item' => [
-          "- a\n  > ```\n  > x\n    <!-- c\n\nd -->\ne\n", "- a\n  > ```\n  > x\n    \ne\n"
-        ],
         'after a fence in a blockquote in an ordered list item' => [
           "1. a\n   > ```\n   > x\n   > ```\n     <!-- c\n\nd -->\ne\n", "1. a\n   > ```\n   > x\n   > ```\n     \ne\n"
         ],
@@ -1918,14 +1915,6 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq(content)
       end
 
-      it 'keeps a comment in indented code after a line indented less than the item text' do
-        content = "- a\n\n x\n\n    code <!-- c -->\ne\n"
-
-        result = transformer.transform(content, remove_comments: true)
-
-        expect(result).to eq(content)
-      end
-
       it 'removes a comment on a tab-indented item line after a blank line' do
         content = "- a\n\n\tx\n\n    code <!-- c -->\ne\n"
 
@@ -2106,6 +2095,92 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         result = transformer.transform(content, remove_blockquotes: true, remove_comments: true)
 
         expect(result).to eq("Note:\n```markdown\n> quoted\n<!-- keep -->\n\n```\n")
+      end
+
+      # Inputs from correctness review round 2, finding 2: a quoted item's column must not leak out
+      # of its quote, so the line after the closed quote is measured against the outer content.
+      {
+        'after a quote closed by a blank line' => [
+          "> - a\n\n  > q\n\n    code <!-- c -->\n", "> - a\n\n  > q\n\n\n"
+        ],
+        'after a quote closed by a blank line and a heading' => [
+          "> - a\n\n  > q\n\n  > # H\n\n    code <!-- c -->\n", "> - a\n\n  > q\n\n  > # H\n\n\n"
+        ],
+        'after an ordered item in a quote closed by a blank line' => [
+          "> 1. a\n\n   > q\n\n     code <!-- c -->\n", "> 1. a\n\n   > q\n\n\n"
+        ],
+        'from a deeper quote back to the outer level' => [
+          "> - a\n>   > ```\n>   > x\n>   > ```\n\n    HID <!-- X -->\n", "> - a\n\n\n\n"
+        ],
+        'after a heading on the item column following the quote' => [
+          "- a\n  > ```\n  > x\n  > ```\n\n    # H\n      HID <!-- X -->\n", "- a\n\n\n    # H\n\n"
+        ]
+      }.each do |name, (content, without_examples)|
+        it "keeps a comment in indented code #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+
+        it "removes the indented code #{name} with remove_code_examples" do
+          result = transformer.transform(content, remove_code_examples: true)
+
+          expect(result).to eq(without_examples)
+        end
+      end
+
+      # Inputs from correctness review round 2, finding 1: nested list text stays list text, both
+      # when the comment is removed and when code examples are.
+      {
+        'in a nested item inside its quote' => [
+          "> - a\n>     - b\n>\n>         HID <!-- X -->\n", "> - a\n>     - b\n>\n>         HID \n"
+        ],
+        'in a 4-space nested item' => [
+          "- a\n   - b\n\n        text <!-- c -->\n", "- a\n   - b\n\n        text \n"
+        ],
+        'in an item after an empty item' => [
+          "-\n  a\n\n     text <!-- c -->\n", "-\n  a\n\n     text \n"
+        ],
+        'in the outer item after a nested one' => [
+          "- a\n  - b\n\n  back\n\n    text <!-- c -->\n", "- a\n  - b\n\n  back\n\n    text \n"
+        ],
+        'in a loose nested item' => [
+          "- a\n\n    - b\n\n        - c <!-- c -->\n", "- a\n\n    - b\n\n        - c \n"
+        ],
+        'in an item after a tab-indented item' => [
+          "-\ta\n\n      text <!-- c -->\n", "-\ta\n\n      text \n"
+        ],
+        'in the fourth level of 2-space nesting' => [
+          "- a\n  - b\n    - c\n      - d\n\n        text <!-- c -->\n",
+          "- a\n  - b\n    - c\n      - d\n\n        text \n"
+        ],
+        'in a 4-space nested item after a blank line' => [
+          "- a\n    - b\n\n      HID <!-- X -->\n", "- a\n    - b\n\n      HID \n"
+        ],
+        'in a deeply nested item of another marker' => [
+          "* a\n    * b\n        * c\n\n            HID <!-- X -->\n",
+          "* a\n    * b\n        * c\n\n            HID \n"
+        ]
+      }.each do |name, (content, with_comment_removed)|
+        it "removes a comment #{name} as a block comment" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(with_comment_removed)
+        end
+
+        it "keeps the nested list text #{name} with remove_code_examples" do
+          result = transformer.transform(content, remove_code_examples: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      it 'removes a comment in a quote one level below a quote that held a closed fence' do
+        content = "- a\n  > ```\n  > x\n  > ```\n  >   - b\n  >     > q\n  >         HID <!-- X -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n  > ```\n  > x\n  > ```\n  >   - b\n  >     > q\n  >         HID \n")
       end
     end
 

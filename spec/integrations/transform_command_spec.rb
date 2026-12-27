@@ -345,6 +345,88 @@ RSpec.describe 'transform command' do
     expect(File.read(output_file)).to eq("- a\n  > ```\n  > x\n  > ```\n\nKeep.\n")
   end
 
+  it 'keeps nested list text and expands its links with base_url and remove_comments' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - Install
+          - On Linux
+
+              Run the [installer](setup.md) first. <!-- todo -->
+
+          - On macOS
+
+              - Use Homebrew
+    MD
+
+    File.write(config_file, <<~YAML)
+      remove_comments: true
+      base_url: https://mysite.com
+    YAML
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      - Install
+          - On Linux
+
+              Run the [installer](https://mysite.com/setup.md) first.
+
+          - On macOS
+
+              - Use Homebrew
+    MD
+  end
+
+  it 'keeps nested list text with remove_code_examples' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - Install
+          - On Linux
+
+              Run the [installer](setup.md) first. <!-- todo -->
+
+          - On macOS
+
+              - Use Homebrew
+    MD
+
+    File.write(config_file, <<~YAML)
+      remove_comments: false
+      remove_code_examples: true
+    YAML
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      - Install
+          - On Linux
+
+              Run the [installer](setup.md) first. <!-- todo -->
+
+          - On macOS
+
+              - Use Homebrew
+    MD
+  end
+
   it 'keeps an indented line after a fenced block in a blockquote in a list item' do
     input_file = File.join(temp_dir, 'test.md')
     config_file = File.join(temp_dir, 'config.yml')
