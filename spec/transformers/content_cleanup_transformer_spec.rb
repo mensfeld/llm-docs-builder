@@ -1950,6 +1950,38 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq(content)
       end
 
+      it 'keeps a comment in indented code in a blockquote reopened after a list at a shallower depth' do
+        content = "> > - a\n\n- b\n\n> >     code <!-- c -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'keeps a comment in indented code in a reopened quote after a blank line closes a deeper item' do
+        content = "> - a\n> > -   b\n\n> >     code <!-- c -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it 'keeps a comment in code in a quote opened beside a wide item after a blank line' do
+        content = "> - b\n\n-   x\n  >     code <!-- c -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq(content)
+      end
+
+      it "removes a comment at a wide item's text after a nested list and a blank line" do
+        content = "> q\n-   x\n    - c\n\n    <!-- c -->\n> - b\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("> q\n-   x\n    - c\n\n    \n> - b\n")
+      end
+
       it 'removes a comment on a line shallower than the item that only continues it lazily' do
         content = "> - b\n para\n >     code <!-- c -->\n > e\n"
 

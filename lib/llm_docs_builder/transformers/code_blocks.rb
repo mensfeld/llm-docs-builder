@@ -1444,7 +1444,13 @@ module LlmDocsBuilder
             item_cols.slice!((level + 1)..) if prev_blank
           end
         end
-        [fence, item_cols[depth..].to_a.compact.first]
+        held = nil
+        index = depth
+        while held.nil? && index < item_cols.size
+          held = item_cols[index]
+          index += 1
+        end
+        [fence, held]
       end
 
       # Record the item holding the next line
