@@ -18,9 +18,6 @@ module LlmDocsBuilder
       # List item marker: a bullet, or an ordinal followed by `.` or `)`
       LIST_MARKER_PATTERN = /[-+*]|\d{1,9}[.)]/
 
-      # Line that starts a list item
-      LIST_ITEM_PATTERN = /\A {0,3}#{LIST_MARKER_PATTERN}(?:[ \t]|\s*\z)/
-
       # Opening sequence of an ATX heading
       ATX_HEADING_MARKER_PATTERN = /\#{1,6}(?=[ \t\r\n]|\z)/
 
@@ -1229,7 +1226,7 @@ module LlmDocsBuilder
         end
       end
 
-      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_MARKER_PATTERN, :LIST_ITEM_PATTERN,
+      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_MARKER_PATTERN,
         :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN,
         :CODE_BLOCK_LINE_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN, :INLINE_CODE_PATTERN,
         :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :HTML_BLOCK_TAGS,
@@ -1241,7 +1238,9 @@ module LlmDocsBuilder
         :QUOTED_TEXT_RUN_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
         :FAST_STOP_LINE_PATTERN, :QUOTED_COMMENT_LINE_PATTERN, :ITEM_COMMENT_PATTERN, :HTML_BLOCK_CHUNK_PATTERN,
         :BLANK_OR_SPACES_LINE_PATTERN, :LINE_PREFIX_PATTERN, :LEADING_TAG_PATTERN, :LEADING_TAG_LINE_PATTERN,
-        :INDENTED_TEXT_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
+        :INDENTED_TEXT_PATTERN, :ITEM_HTML_GUARD_PATTERN, :ITEM_PUSH_PATTERN, :BLOCKED_NEVER_PATTERN,
+        :BLOCKED_COMMENT_END_PATTERN, :BLOCKED_BLANK_LINE_PATTERN, :HtmlBlocks, :LineMatching,
+        :CommentLimits, :BlockState
 
       private
 
@@ -1339,11 +1338,12 @@ module LlmDocsBuilder
       #
       # Indented lines count as code only after a blank line and outside lists, where they would otherwise be
       # paragraph or list item continuations. On top of that scan, a run of indented lines that would become
-      # code is kept as text when it is the text of the innermost open list item: its first line sits four to
-      # three columns past the item's text, and the run is plain item text, a whole comment, or a comment
-      # whose closer comes later in the item or on a following line. A run that is not accepted
-      # becomes code, and a line the plain scan keeps as text never becomes code. Inside a blockquote the
-      # columns count after the `>` markers, and an item holds only the lines that carry its prefix.
+      # code is kept as text when it is the text of the innermost open list item: its first line sits at
+      # least four and at most three columns past the item's text, and the run is plain item text, a
+      # whole comment, or a comment whose closer comes later in the item or on a following line. A run
+      # that is not accepted becomes code, and a line the plain scan keeps as text never becomes code.
+      # Inside a blockquote the columns count after the `>` markers, and an item holds only the lines
+      # that carry its prefix.
       #
       # @param content [String] markdown content
       # @yieldparam code [String] code block lines without the final line break

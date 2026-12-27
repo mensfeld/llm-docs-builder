@@ -1860,9 +1860,9 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       end
 
       # A run of indented lines that would become code is kept as text when it is the text of the
-      # innermost open list item: its first line sits four to three columns past the item's text and
-      # the run is plain item text, a whole comment, or a comment whose closer comes later in the
-      # item or on a following line. Any other run stays code.
+      # innermost open list item: its first line sits at least four and at most three columns past
+      # the item's text, and the run is plain item text, a whole comment, or a comment whose closer
+      # comes later in the item or on a following line. Any other run stays code.
       {
         'on two tabs after the quote closes' => [
           "- a\n  > ```\n  > x\n  > ```\n\t\tHID <!-- X -->\n",
