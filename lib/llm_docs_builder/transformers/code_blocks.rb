@@ -1429,6 +1429,8 @@ module LlmDocsBuilder
       # @return [Integer, nil] the column of the nearest open item at or below the line's depth, nil when
       #   no item holds the line
       def fit_items(quote, item_cols, prev_blank)
+        return if item_cols.empty?
+
         depth = quote.count('>')
         item_cols.slice!((depth + 1)..) if prev_blank && item_cols.size > depth + 1
         unless quote.empty? || item_cols.empty?
@@ -1458,8 +1460,11 @@ module LlmDocsBuilder
       # @param col [Integer, nil] text column of the item holding the next line, nil when no item does
       # @return [void]
       def set_item_col(item_cols, depth, col)
-        item_cols[depth] = col
-        item_cols.slice!((depth + 1)..) unless col
+        if col
+          item_cols[depth] = col
+        elsif item_cols.size > depth
+          item_cols.slice!(depth..)
+        end
       end
 
       # Check the list item holding content after a line
