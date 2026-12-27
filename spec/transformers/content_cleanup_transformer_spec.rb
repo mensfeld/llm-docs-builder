@@ -2249,6 +2249,32 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
           "- a\n  > ```\n  > x\n  > ```\n    <!-- c -->\nout\n\n    code HID <!-- X -->\n",
           "- a\n  > ```\n  > x\n  > ```\n    \nout\n\n    code HID <!-- X -->\n",
           "- a\n\n    <!-- c -->\nout\n\n\n"
+        ],
+        'an indented fence after a closer line that settles the run' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\n    d -->\n    ```sh\n    " \
+          "make HID <!-- X -->\n    ```\n\nAfter one.\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \n    ```sh\n    make HID <!-- X -->\n    ```\n\nAfter one.\n",
+          "- a\n\n    <!-- c\n\n    d -->\n\n\nAfter one.\n"
+        ],
+        'a closer line that opens a list item' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n- b -->\n\n    HID <!-- X -->\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \n\n    HID \n",
+          "- a\n\n    <!-- c\n- b -->\n\n    HID <!-- X -->\n"
+        ],
+        'an indented text line right after a passed closer' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\nd -->\n    HID <!-- X -->\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \n    HID \n",
+          "- a\n\n    <!-- c\n\nd -->\n    HID <!-- X -->\n"
+        ],
+        'a closer line carrying a backtick run' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\n    it`s -->\ne\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \ne\n",
+          "- a\n\n    <!-- c\n\n    it`s -->\ne\n"
+        ],
+        'a deeper thematic break line after a paragraph line, as on master' => [
+          "- a\n  > ```\n  > x\n  > ```\n    para\n         ---\n    HID1 <!-- X -->\n",
+          "- a\n  > ```\n  > x\n  > ```\n    para\n         ---\n    HID1 <!-- X -->\n",
+          "- a\n\n"
         ]
       }.each do |name, (content, comment_expected, code_expected)|
         it "keeps the comment run #{name}" do
