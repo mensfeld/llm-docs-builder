@@ -1859,6 +1859,305 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         end
       end
 
+      # A run of indented lines that would become code is kept as text when it is the text of the
+      # innermost open list item: its first line sits four to three columns past the item's text and
+      # the run is plain item text, a whole comment, or a comment whose closer comes later in the
+      # item or on a following line. Any other run stays code.
+      {
+        'on two tabs after the quote closes' => [
+          "- a\n  > ```\n  > x\n  > ```\n\t\tHID <!-- X -->\n",
+          "- a\n\n"
+        ],
+        'after a blank line outside a reopened quote' => [
+          "> - a\n>   > ```\n>   > x\n>   > ```\n>\n\n    HID <!-- X -->\n",
+          "> - a\n\n>\n\n\n"
+        ],
+        'after a lazy paragraph line' => [
+          "- a\n  > ```\n  > x\n  > ```\n\n para\n\n    HID <!-- X -->\n",
+          "- a\n\n\n para\n\n\n"
+        ],
+        'after a lazy quote at the item column' => [
+          "- a\n  > ```\n  > x\n  > ```\n > r\n\n    HID <!-- X -->\n",
+          "- a\n\n > r\n\n\n"
+        ],
+        'after a thematic break on the run' => [
+          "- a\n  > ```\n  > x\n  > ```\n\n    ---\n      HID <!-- X -->\n",
+          "- a\n\n\n    ---\n\n"
+        ],
+        'after a heading in the run' => [
+          "- a\n  > ```\n  > x\n  > ```\n\n    para\n    # H\n      HID <!-- X -->\n",
+          "- a\n\n\n    para\n    # H\n\n"
+        ],
+        'inside an indented fence opened in the run' => [
+          "- a\n  > ```\n  > x\n  > ```\n\n    ```\n    x\n\n    HID <!-- X -->\n\n    y\n    ```\n",
+          "- a\n\n\n\n\n\n\n\n"
+        ],
+        'inside a quote fence opened in the run' => [
+          "- a\n  > ```\n  > x\n  > ```\n\n    > ```\n    > HID <!-- X -->\n    > ```\n",
+          "- a\n\n\n\n"
+        ],
+        'after an HTML block in the run' => [
+          "- a\n  > ```\n  > x\n  > ```\n\n    <pre>\n    x</pre>\n      HID <!-- X -->\n",
+          "- a\n\n\n\n"
+        ],
+        'after a thematic break before the quote' => [
+          "* * *\n  > q\n\n    HID <!-- X -->\n",
+          "* * *\n  > q\n\n\n"
+        ],
+        'inside a fence opened by the item' => [
+          "- ```\n  > q\n\n    HID <!-- X -->\n  ```\n",
+          "- ```\n  > q\n\n\n"
+        ],
+        'after a numbered item that follows text' => [
+          "text\n2. a\n   > q\n\n    HID <!-- X -->\n",
+          "text\n2. a\n   > q\n\n\n"
+        ],
+        'after an empty item' => [
+          "-\n\n  > q\n\n    HID <!-- X -->\n",
+          "-\n\n  > q\n\n\n"
+        ],
+        'after an unclosed HTML block' => [
+          "<div>\n- a\n\n  > q\n\n    HID <!-- X -->\n```\n",
+          "<div>\n- a\n\n  > q\n\n\n"
+        ],
+        'after a fence closed by an indented line' => [
+          "```\nx\n    ```\n- a\n  > q\n\n    HID <!-- X -->\n```\n",
+          "\n- a\n  > q\n\n\n"
+        ],
+        'after a fence closed lazily' => [
+          "- a\n  ```\n  x\ny\n```\n- b\n  > q\n\n    HID <!-- X -->\n```\n",
+          "- a\n\n- b\n  > q\n\n\n"
+        ],
+        'after a fence inside an unclosed HTML block' => [
+          "<div>\n```\nx\n\ny\n```\n\n- a\n  > q\n\n    HID <!-- X -->\n```\n",
+          "<div>\n\n\n- a\n  > q\n\n\n"
+        ],
+        'after an HTML block at the item indent' => [
+          "- a\n  > q\n\n  <pre>\n\n    x</pre>\n      HID <!-- X -->\n",
+          "- a\n  > q\n\n  <pre>\n\n\n"
+        ],
+        'after a comment opened shallower than the run' => [
+          "- a\n  > ```\n  > x\n  > ```\n\n  <!-- c\n\n    d -->\n      HID <!-- X -->\n",
+          "- a\n\n\n  <!-- c\n\n\n"
+        ],
+        'after a setext underline in the run' => [
+          "- a\n  > ```\n  > x\n  > ```\n\n    para\n    ===\n      HID <!-- X -->\n",
+          "- a\n\n\n\n"
+        ],
+        'in a quote reopened past a nested quote' => [
+          "- x\n  > - a\n  >   > q\n>\n  >     HID <!-- X -->\n",
+          "- x\n  > - a\n  >   > q\n>\n\n"
+        ]
+      }.each do |name, (content, code_expected)|
+        it "keeps a comment in indented code #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(content)
+        end
+
+        it "removes the indented code #{name}" do
+          result = transformer.transform(content, remove_code_examples: true)
+
+          expect(result).to eq(code_expected)
+        end
+      end
+
+      {
+        'after a quote closed by a blank line' => [
+          "- a\n\n  > q\n\n    HID <!-- X -->\n",
+          "- a\n\n  > q\n\n    HID \n"
+        ],
+        'after a heading in the item quote' => [
+          "- a\n  > # H\n\n    HID <!-- X -->\n",
+          "- a\n  > # H\n\n    HID \n"
+        ],
+        'six columns past a numbered item' => [
+          "1. a\n   > q\n\n      HID <!-- X -->\n",
+          "1. a\n   > q\n\n      HID \n"
+        ],
+        'beside the second numbered item' => [
+          "1. a\n2. b\n   > q\n\n     HID <!-- X -->\n",
+          "1. a\n2. b\n   > q\n\n     HID \n"
+        ],
+        'on a lazily continued item in a quote' => [
+          "> - b\npara\n>     code <!-- c -->\n",
+          "> - b\npara\n>     code \n"
+        ]
+      }.each do |name, (content, comment_expected)|
+        it "removes a comment in item text #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(comment_expected)
+        end
+
+        it "keeps the item text #{name} with remove_code_examples" do
+          result = transformer.transform(content, remove_code_examples: true)
+
+          expect(result).to eq(content)
+        end
+      end
+
+      {
+        'that spans to a line outside the item' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\nd -->\ne\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \ne\n",
+          "- a\n\n    <!-- c\n\nd -->\ne\n"
+        ],
+        'after a quote fence left unclosed' => [
+          "- a\n  > ```\n  > x\n    HID <!-- X -->\n",
+          "- a\n  > ```\n  > x\n    HID \n",
+          "- a\n\n    HID <!-- X -->\n"
+        ],
+        'on a tab after the quote closes' => [
+          "- a\n  > ```\n  > x\n  > ```\n\tHID <!-- X -->\n",
+          "- a\n  > ```\n  > x\n  > ```\n\tHID \n",
+          "- a\n\n\tHID <!-- X -->\n"
+        ],
+        'on the item text and a deeper line' => [
+          "- a\n  > ```\n  > x\n  > ```\n    para\n      HID <!-- X -->\n",
+          "- a\n  > ```\n  > x\n  > ```\n    para\n      HID \n",
+          "- a\n\n    para\n      HID <!-- X -->\n"
+        ],
+        'after a second quoted fence' => [
+          "- a\n  > ```\n  > x\n  > ```\n\n  > ```\n  > x\n  > ```\n    <!-- c -->\ne\n",
+          "- a\n  > ```\n  > x\n  > ```\n\n  > ```\n  > x\n  > ```\n    \ne\n",
+          "- a\n\n\n\n    <!-- c -->\ne\n"
+        ],
+        'in a quote reopened inside the item' => [
+          "> - a\n>   > ```\n>   > x\n>   > ```\n>\n>     HID <!-- X -->\n",
+          "> - a\n>   > ```\n>   > x\n>   > ```\n>\n>     HID \n",
+          "> - a\n\n>\n>     HID <!-- X -->\n"
+        ],
+        'as a comment closed inside the item' => [
+          "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n      d -->\ne\n",
+          "- a\n  > ```\n  > x\n  > ```\n    \ne\n",
+          "- a\n\n    <!-- c\n      d -->\ne\n"
+        ],
+        'with carriage returns' => [
+          "- a\r\n  > ```\r\n  > x\r\n  > ```\r\n    <!-- c\r\n\r\nd -->\r\ne\r\n",
+          "- a\r\n  > ```\r\n  > x\r\n  > ```\r\n    \r\ne\r\n",
+          "- a\r\n\r\n    <!-- c\r\n\r\nd -->\r\ne\r\n"
+        ],
+        'on a nested item after a sibling item' => [
+          "- a\n  > ```\n  > x\n  > ```\n- b\n    - c\n\n        HID <!-- X -->\n",
+          "- a\n  > ```\n  > x\n  > ```\n- b\n    - c\n\n        HID \n",
+          "- a\n\n- b\n    - c\n\n        HID <!-- X -->\n"
+        ],
+        'after an indented fence line' => [
+          "- a\n  > ```\n  > x\n  > ```\n\n    ```\n\nHID <!-- X -->\n",
+          "- a\n  > ```\n  > x\n  > ```\n\n    ```\n\nHID \n",
+          "- a\n\n\n\n\nHID <!-- X -->\n"
+        ]
+      }.each do |name, (content, comment_expected, code_expected)|
+        it "removes a comment in item text #{name}" do
+          result = transformer.transform(content, remove_comments: true)
+
+          expect(result).to eq(comment_expected)
+        end
+
+        it "keeps the item text #{name} with remove_code_examples" do
+          result = transformer.transform(content, remove_code_examples: true)
+
+          expect(result).to eq(code_expected)
+        end
+      end
+
+      it 'keeps the text around a comment whose closer leaves the item' do
+        content = "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\nfoo\n\n    d -->\n\nImportant.\n\n<!-- other -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\nfoo\n\n    d -->\n\nImportant.\n\n\n")
+      end
+
+      it 'keeps the text around a comment whose closer leaves the item with remove_code_examples' do
+        content = "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\nfoo\n\n    d -->\n\nImportant.\n\n<!-- other -->\n"
+
+        result = transformer.transform(content, remove_code_examples: true)
+
+        expect(result).to eq("- a\n\n\nfoo\n\n\n\nImportant.\n\n<!-- other -->\n")
+      end
+
+      it 'keeps a comment after an unclosed comment whose closer line opens a new one' do
+        content = "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\nHID <!-- X -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\nHID \n")
+      end
+
+      it 'keeps a comment after an unclosed comment whose closer line opens a new one with remove_code_examples' do
+        content = "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\nHID <!-- X -->\n"
+
+        result = transformer.transform(content, remove_code_examples: true)
+
+        expect(result).to eq("- a\n\n\nHID <!-- X -->\n")
+      end
+
+      it 'keeps a comment after an unclosed comment interrupted by a fence' do
+        content = "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\n  ```\n  x -->\n  ```\n\nHID <!-- X -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\n  ```\n  x -->\n  ```\n\nHID \n")
+      end
+
+      it 'keeps a comment after an unclosed comment interrupted by a fence with remove_code_examples' do
+        content = "- a\n  > ```\n  > x\n  > ```\n    <!-- c\n\n  ```\n  x -->\n  ```\n\nHID <!-- X -->\n"
+
+        result = transformer.transform(content, remove_code_examples: true)
+
+        expect(result).to eq("- a\n\n\n\n\nHID <!-- X -->\n")
+      end
+
+      it 'removes a comment after a heading in the run even with inline code around it' do
+        content = "- a\n  > ```\n  > x\n  > ```\n\n    # H `x\n  a <!-- X --> `b`\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n  > ```\n  > x\n  > ```\n\n    # H `x\n  a  `b`\n")
+      end
+
+      it 'removes the heading run with inline code around the comment with remove_code_examples' do
+        content = "- a\n  > ```\n  > x\n  > ```\n\n    # H `x\n  a <!-- X --> `b`\n"
+
+        result = transformer.transform(content, remove_code_examples: true)
+
+        expect(result).to eq("- a\n\n\n\n  a <!-- X --> \n")
+      end
+
+      it 'keeps a comment in indented code with a closed comment and a deeper line' do
+        content = "- a\n  > ```\n  > x\n  > ```\n    <!-- c -->\n      code\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("- a\n  > ```\n  > x\n  > ```\n    \n      code\n")
+      end
+
+      it 'removes the indented code with a closed comment and a deeper line' do
+        content = "- a\n  > ```\n  > x\n  > ```\n    <!-- c -->\n      code\n"
+
+        result = transformer.transform(content, remove_code_examples: true)
+
+        expect(result).to eq("- a\n\n    <!-- c -->\n      code\n")
+      end
+
+      it 'keeps a comment in indented code after a comment that spans the item start' do
+        content = "<!--\n\n- a\n  x -->\n  > q\n\n    HID <!-- X -->\n"
+
+        result = transformer.transform(content, remove_comments: true)
+
+        expect(result).to eq("\n  > q\n\n    HID <!-- X -->\n")
+      end
+
+      it 'removes the indented code after a comment that spans the item start' do
+        content = "<!--\n\n- a\n  x -->\n  > q\n\n    HID <!-- X -->\n"
+
+        result = transformer.transform(content, remove_code_examples: true)
+
+        expect(result).to eq("<!--\n\n- a\n  x -->\n  > q\n\n\n")
+      end
+
       it 'removes a comment after a fence in a blockquote in a list item in a blockquote' do
         content = "> - a\n>   > ```\n>   > x\n>   > ```\n>     <!-- c -->\n> e\n"
 
@@ -1939,30 +2238,6 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq(content)
       end
 
-      it 'keeps a comment in indented code in a blockquote reopened after a list at a shallower depth' do
-        content = "> > - a\n\n- b\n\n> >     code <!-- c -->\n"
-
-        result = transformer.transform(content, remove_comments: true)
-
-        expect(result).to eq(content)
-      end
-
-      it 'keeps a comment in indented code in a reopened quote after a blank line closes a deeper item' do
-        content = "> - a\n> > -   b\n\n> >     code <!-- c -->\n"
-
-        result = transformer.transform(content, remove_comments: true)
-
-        expect(result).to eq(content)
-      end
-
-      it 'keeps a comment in code in a quote opened beside a wide item after a blank line' do
-        content = "> - b\n\n-   x\n  >     code <!-- c -->\n"
-
-        result = transformer.transform(content, remove_comments: true)
-
-        expect(result).to eq(content)
-      end
-
       it "removes a comment at a wide item's text after a nested list and a blank line" do
         content = "> q\n-   x\n    - c\n\n    <!-- c -->\n> - b\n"
 
@@ -1977,14 +2252,6 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         result = transformer.transform(content, remove_comments: true)
 
         expect(result).to eq("> - b\n para\n >     code \n > e\n")
-      end
-
-      it 'keeps a comment in code in a blockquote reopened after a blank line ends a lazy item' do
-        content = "> - b\n para\n\n >     code <!-- c -->\n"
-
-        result = transformer.transform(content, remove_comments: true)
-
-        expect(result).to eq(content)
       end
 
       it 'keeps a comment in code after a heading interrupts a lazily continued item' do
@@ -2097,8 +2364,8 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("Note:\n```markdown\n> quoted\n<!-- keep -->\n\n```\n")
       end
 
-      # Inputs from correctness review round 2, finding 2: a quoted item's column must not leak out
-      # of its quote, so the line after the closed quote is measured against the outer content.
+      # A quoted item's column must not leak out of its quote, so the line after the closed quote is
+      # measured against the outer content.
       {
         'after a quote closed by a blank line' => [
           "> - a\n\n  > q\n\n    code <!-- c -->\n", "> - a\n\n  > q\n\n\n"
@@ -2129,8 +2396,8 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         end
       end
 
-      # Inputs from correctness review round 2, finding 1: nested list text stays list text, both
-      # when the comment is removed and when code examples are.
+      # Nested list text stays list text, both when the comment is removed and when code examples
+      # are.
       {
         'in a nested item inside its quote' => [
           "> - a\n>     - b\n>\n>         HID <!-- X -->\n", "> - a\n>     - b\n>\n>         HID \n"

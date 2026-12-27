@@ -36,6 +36,7 @@ Metrics/MethodLength:
 
 Metrics/ModuleLength:
   Exclude:
+    # The transformer keeps each code check next to the scan it documents
     - 'lib/llm_docs_builder/transformers/code_blocks.rb'
 
 Metrics/AbcSize:

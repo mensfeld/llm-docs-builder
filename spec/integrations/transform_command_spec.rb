@@ -559,6 +559,75 @@ RSpec.describe 'transform command' do
     expect(File.read(output_file)).to eq("> - a\n\n>     para\n> e\n")
   end
 
+  it 'keeps item text after a fence in a blockquote in a list item with remove_code_examples' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - Setup
+        > ```
+        > yaml
+        > ```
+      - Config
+          - Details
+
+              See the [guide](guide.md). <!-- todo -->
+    MD
+
+    File.write(config_file, <<~YAML)
+      remove_comments: false
+      remove_code_examples: true
+    YAML
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      - Setup
+
+      - Config
+          - Details
+
+              See the [guide](guide.md). <!-- todo -->
+    MD
+  end
+
+  it 'keeps the text after an unclosed comment in a list item after a quoted fence' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - Step 1
+        > ```
+        > config
+        > ```
+          <!-- note
+
+          fix me -->
+
+      Important text stays.
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("- Step 1\n  > ```\n  > config\n  > ```\n\n\nImportant text stays.\n")
+  end
+
   it 'ends unclosed inline comments at HTML block and lazy blockquote ends' do
     input_file = File.join(temp_dir, 'test.md')
     config_file = File.join(temp_dir, 'config.yml')
