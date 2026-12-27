@@ -1338,12 +1338,13 @@ module LlmDocsBuilder
       #
       # Indented lines count as code only after a blank line and outside lists, where they would otherwise be
       # paragraph or list item continuations. On top of that scan, a run of indented lines that would become
-      # code is kept as text when it is the text of the innermost open list item: its first line sits at
-      # least four and at most three columns past the item's text, and the run is plain item text, a
-      # whole comment, or a comment whose closer comes later in the item or on a following line. A run
-      # that is not accepted becomes code, and a line the plain scan keeps as text never becomes code.
-      # Inside a blockquote the columns count after the `>` markers, and an item holds only the lines
-      # that carry its prefix.
+      # code is kept as text when it is the text of the innermost open list item: its first line is
+      # indented four columns or more but no more than three columns past the item's text, and the run
+      # is plain item text, a whole comment, or a comment whose closer comes later in the item or on a
+      # following line. A run that is not accepted becomes code, and a line the plain scan keeps as
+      # text never becomes code. Inside a blockquote the columns count after the `>` markers, and an
+      # item holds only the lines that carry its prefix. Only content holding a quote marker two or
+      # more columns in can hold such a run, so the rescue tracks nothing on pages without one.
       #
       # @param content [String] markdown content
       # @yieldparam code [String] code block lines without the final line break
@@ -1358,19 +1359,20 @@ module LlmDocsBuilder
         in_list = false
         prev_blank = true
         items = []
+        rescuing = content.include?('  >')
         run = Run.new(+'', [], 0, '', 0, 0, false, 0, nil)
         was_code = false
         offset = 0
 
         content.each_line do |line|
-          offset += line.bytesize
+          offset += line.bytesize if rescuing
           quote = line.start_with?('>', ' ') ? line[BLOCKQUOTE_PREFIX_PATTERN] : ''
           body = quote.empty? ? line : line.delete_prefix(quote)
           prev_blank ||= quote.count('>') > depth
           depth = quote.count('>')
           fence = nil if depth < fence_depth
 
-          if run.passing.positive?
+          if rescuing && run.passing.positive?
             run.passing -= 1
             out << line
             in_list = in_list_after?(body, in_list, prev_blank, !body.match(ITEM_PUSH_PATTERN).nil?)
@@ -1394,7 +1396,7 @@ module LlmDocsBuilder
             code << line
             was_code = true
             if depth == fence_depth && closing_fence?(body, fence)
-              run.blocked = BLOCKED_NEVER_PATTERN if line_indent(body) > 3
+              run.blocked = BLOCKED_NEVER_PATTERN if rescuing && line_indent(body) > 3
               fence = nil
             elsif !fence_prefix.empty? && !body.strip.empty? && !line.start_with?(fence_prefix)
               run.blocked = BLOCKED_NEVER_PATTERN
@@ -1423,29 +1425,31 @@ module LlmDocsBuilder
             next
           end
 
-          refused = run.bodies.empty? ? nil : settle_run(run, content, out, code, &replacement)
-          items.pop if refused
-
-          guard = body.match?(ITEM_HTML_GUARD_PATTERN)
-          item = guard ? body.match(ITEM_PUSH_PATTERN) : nil
-          if run.blocked
-            run.blocked = nil if line.match?(run.blocked)
-            run.blocked = BLOCKED_NEVER_PATTERN if run.blocked && fence_opening(body)
-          elsif item.nil? && guard && body.match?(LEADING_TAG_PATTERN)
-            run.blocked = html_block_end(body)
-          end
-
-          if item && item[3] && item.end(3) <= 3 && !body.match?(THEMATIC_BREAK_PATTERN)
-            marker = item[2]
-            if run.blocked.nil? && (marker.match?(/\A[-+*]/) || marker.delete('.)').to_i == 1 || prev_blank || popped)
-              items.push([quote + (' ' * item.end(3)), depth, item.end(3), quote])
+          if rescuing
+            refused = run.bodies.empty? ? nil : settle_run(run, content, out, code, &replacement)
+            items.pop if refused
+            guard = body.match?(ITEM_HTML_GUARD_PATTERN)
+            item = guard ? body.match(ITEM_PUSH_PATTERN) : nil
+            if run.blocked
+              run.blocked = nil if line.match?(run.blocked)
+              run.blocked = BLOCKED_NEVER_PATTERN if run.blocked && fence_opening(body)
+            elsif item.nil? && guard && body.match?(LEADING_TAG_PATTERN)
+              run.blocked = html_block_end(body)
             end
-            run.blocked = BLOCKED_NEVER_PATTERN if fence_opening(body.byteslice(item.end(3)..))
+            if item && item[3] && item.end(3) <= 3 && !body.match?(THEMATIC_BREAK_PATTERN)
+              marker = item[2]
+              if run.blocked.nil? && (marker.match?(/\A[-+*]/) || marker.delete('.)').to_i == 1 || prev_blank || popped)
+                items.push([quote + (' ' * item.end(3)), depth, item.end(3), quote])
+              end
+              run.blocked = BLOCKED_NEVER_PATTERN if fence_opening(body.byteslice(item.end(3)..))
+            end
+          else
+            item = body.match?(ITEM_PUSH_PATTERN) || nil
           end
 
           if (fence = fence_opening(body))
             fence_depth = depth
-            fence_prefix = quote + body[/\A[ \t]*/]
+            fence_prefix = quote + body[/\A[ \t]*/] if rescuing
             in_list = in_list_after?(body, in_list, prev_blank, !item.nil?)
             code << line
             was_code = true
@@ -1583,8 +1587,8 @@ module LlmDocsBuilder
       # @return [Boolean] true when a comment opens and does not close
       def unclosed_comment?(text)
         pos = 0
-        while (open = text.index('<!--', pos))
-          close = text.index('-->', open + 4)
+        while (open = text.byteindex('<!--', pos))
+          close = text.byteindex('-->', open + 4)
           return true unless close
 
           pos = close + 3

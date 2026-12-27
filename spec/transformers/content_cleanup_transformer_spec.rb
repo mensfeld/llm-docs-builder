@@ -614,6 +614,19 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(times[1] / times[0]).to be < 8
       end
 
+      it 'scans closed inline comments in an indented run after a quoted fence in linear time' do
+        times = [2000, 8000].map do |count|
+          content = "- a\n  > ```\n  > x\n  > ```\n#{"    téxt <!-- c --> here\n" * count}"
+          Array.new(3) do
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            transformer.transform(content, remove_comments: true)
+            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+          end.min
+        end
+
+        expect(times[1] / times[0]).to be < 8
+      end
+
       it 'scans closed multi-line comments in the items of one list in linear time' do
         times = [2000, 8000].map do |count|
           content = "- x\n  y <!-- a\n  b --> c\n  <!-- d\n  e -->\n" * count
@@ -1860,9 +1873,10 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       end
 
       # A run of indented lines that would become code is kept as text when it is the text of the
-      # innermost open list item: its first line sits at least four and at most three columns past
-      # the item's text, and the run is plain item text, a whole comment, or a comment whose closer
-      # comes later in the item or on a following line. Any other run stays code.
+      # innermost open list item: its first line is indented four columns or more but no more than
+      # three columns past the item's text, and the run is plain item text, a whole comment, or a
+      # comment whose closer comes later in the item or on a following line. Any other run stays
+      # code.
       {
         'on two tabs after the quote closes' => [
           "- a\n  > ```\n  > x\n  > ```\n\t\tHID <!-- X -->\n",
