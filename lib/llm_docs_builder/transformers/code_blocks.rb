@@ -1345,9 +1345,9 @@ module LlmDocsBuilder
         content.each_line do |line|
           quote = line.start_with?('>', ' ') ? line[BLOCKQUOTE_PREFIX_PATTERN] : ''
           body = quote.empty? ? line : line.delete_prefix(quote)
-          fence, col = fit_containers(quote, item_cols, fence, fence_depth, prev_blank)
-          prev_blank ||= quote.count('>') > depth
-          depth = quote.count('>')
+          col = fit_items(quote, item_cols, prev_blank)
+          prev_blank = true if depth < (depth = quote.count('>'))
+          fence = nil if depth < fence_depth
 
           if fence
             code << line
@@ -1417,28 +1417,24 @@ module LlmDocsBuilder
         line.match?(pattern)
       end
 
-      # Fit the open containers to a line's blockquote depth
+      # Fit the open items to a line's blockquote depth
       #
-      # A fence deeper than the line is closed, and so are the items deeper than it once the line can no
-      # longer continue the open paragraph lazily. A blockquote inside a list item must start at the item's
-      # text column, so a marker indented less is outside the item, ends its list, and closes the items
-      # nested in it.
+      # The items deeper than the line are closed once the line can no longer continue the open paragraph
+      # lazily. A blockquote inside a list item must start at the item's text column, so a marker indented
+      # less is outside the item, ends its list, and closes the items nested in it.
       #
       # @param quote [String] the line's blockquote markers
       # @param item_cols [Array<Integer, nil>] the open item's text column per quote depth
-      # @param fence [String, nil] the open fence
-      # @param fence_depth [Integer] the blockquote depth of the open fence
       # @param prev_blank [Boolean] whether the previous line was blank
-      # @return [Array(String, nil, Integer, nil)] the open fence, nil when the line left its depth, and
-      #   the column of the nearest open item at or below the line's depth, nil when no item holds it
-      def fit_containers(quote, item_cols, fence, fence_depth, prev_blank)
+      # @return [Integer, nil] the column of the nearest open item at or below the line's depth, nil when
+      #   no item holds the line
+      def fit_items(quote, item_cols, prev_blank)
         depth = quote.count('>')
-        fence = nil if depth < fence_depth
         item_cols.slice!((depth + 1)..) if prev_blank && item_cols.size > depth + 1
         unless quote.empty? || item_cols.empty?
           quote.scan(/( {0,3}> ?)/).each_with_index do |(chunk), level|
             col = item_cols[level]
-            next unless col && chunk[/\A */].length < col
+            next unless col && chunk.index('>') < col
 
             item_cols[level] = nil
             item_cols.slice!((level + 1)..) if prev_blank
@@ -1450,7 +1446,7 @@ module LlmDocsBuilder
           held = item_cols[index]
           index += 1
         end
-        [fence, held]
+        held
       end
 
       # Record the item holding the next line
