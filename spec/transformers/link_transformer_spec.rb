@@ -344,6 +344,31 @@ RSpec.describe LlmDocsBuilder::Transformers::LinkTransformer do
         MD
       end
 
+      it 'resolves definitions after a thematic break of each character' do
+        content = <<~MD
+          ***
+          [a]: ../a.md
+
+          ___
+          [b]: ../b.md
+
+          - - -
+          [c]: ../c.md
+        MD
+        result = transformer.transform(content, options)
+
+        expect(result).to eq(<<~MD)
+          ***
+          [a]: https://myproject.io/docs/guides/a.md
+
+          ___
+          [b]: https://myproject.io/docs/guides/b.md
+
+          - - -
+          [c]: https://myproject.io/docs/guides/c.md
+        MD
+      end
+
       it 'resolves definitions after leading blank lines once' do
         options = { base_url: '/docs/', source_path: 'guides/page.md' }
 
