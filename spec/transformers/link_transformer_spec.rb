@@ -369,6 +369,15 @@ RSpec.describe LlmDocsBuilder::Transformers::LinkTransformer do
         MD
       end
 
+      it 'resolves definitions after an indented thematic break but not after a near miss' do
+        content = "   ***\n[a]: ../a.md\n\n**\n[b]: ../b.md\n\n--- x\n[c]: ../c.md\n"
+        result = transformer.transform(content, options)
+
+        expect(result).to eq(
+          "   ***\n[a]: https://myproject.io/docs/guides/a.md\n\n**\n[b]: ../b.md\n\n--- x\n[c]: ../c.md\n"
+        )
+      end
+
       it 'resolves definitions after leading blank lines once' do
         options = { base_url: '/docs/', source_path: 'guides/page.md' }
 
