@@ -88,7 +88,7 @@ module LlmDocsBuilder
         (?:
           [ \t]* |
           \ {0,3}\#{1,6}(?:[ \t][^\n]*)? |
-          \ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}) |
+          \ {0,3}#{THEMATIC_BREAK_PATTERN} |
           #{CODE_BLOCK_PLACEHOLDER_PATTERN}[ \t]*
         )\r?
       /x
