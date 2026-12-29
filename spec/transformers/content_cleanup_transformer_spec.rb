@@ -477,24 +477,34 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         expect(result).to eq("\nRun  first.\n")
       end
 
+      # Best of five runs, timed as process CPU time: wall time inflates when
+      # the scheduler preempts the longer input more often than the shorter one,
+      # and the work done is what must scale linearly
+      def timed_transform(content)
+        result = nil
+        time = Array.new(5) do
+          started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+          result = transformer.transform(content, remove_comments: true)
+          Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started
+        end.min
+
+        [time, result]
+      end
+
       it 'scans unclosed comments in linear time' do
-        content = Array.new(20_000) { |i| "line #{i} <!-- open `x`\n" }.join
-        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        contents = [5_000, 20_000].map { |count| Array.new(count) { |i| "line #{i} <!-- open `x`\n" }.join }
+        times, results = contents.map { |content| timed_transform(content) }.transpose
 
-        result = transformer.transform(content, remove_comments: true)
-
-        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
-        expect(result).to eq(content)
+        expect(times[1] / times[0]).to be < 8
+        expect(results.last).to eq(contents.last)
       end
 
       it 'scans unclosed inline comments before a blank line in linear time' do
-        lines = Array.new(20_000) { |i| "line #{i} <!-- open\n" }.join
-        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        bodies = [5_000, 20_000].map { |count| Array.new(count) { |i| "line #{i} <!-- open\n" }.join }
+        times, results = bodies.map { |body| timed_transform("#{body}\n<!-- c -->\n") }.transpose
 
-        result = transformer.transform("#{lines}\n<!-- c -->\n", remove_comments: true)
-
-        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
-        expect(result).to eq("#{lines}\n\n")
+        expect(times[1] / times[0]).to be < 8
+        expect(results.last).to eq("#{bodies.last}\n\n")
       end
 
       it 'scans unclosed inline comments before paragraph-ending lines in linear time' do
@@ -687,13 +697,11 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       end
 
       it 'scans many comments on one line in linear time' do
-        line = "#{'x <!-- c --> ' * 256_000}<!-- open\n"
-        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        runs = [64_000, 256_000].map { |count| timed_transform("#{'x <!-- c --> ' * count}<!-- open\n") }
+        times, results = runs.transpose
 
-        result = transformer.transform(line, remove_comments: true)
-
-        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
-        expect(result).to eq("#{'x  ' * 256_000}<!-- open\n")
+        expect(times[1] / times[0]).to be < 8
+        expect(results.last).to eq("#{'x  ' * 256_000}<!-- open\n")
       end
 
       it 'does not end an unclosed inline comment after a blank line' do
