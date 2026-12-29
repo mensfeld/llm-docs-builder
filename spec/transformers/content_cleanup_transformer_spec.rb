@@ -509,69 +509,34 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
       it 'scans unclosed inline comments before paragraph-ending lines in linear time' do
         block = Array.new(50) { |i| i.even? ? "- line #{i} <!-- open\n" : "> > line #{i} <!-- open\n" }.join
-        times = [40, 160].map do |count|
-          content = "#{block * count}\n<!-- c -->\n"
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
-        end
+        times = [40, 160].map { |count| timed_transform("#{block * count}\n<!-- c -->\n").first }
 
         expect(times[1] / times[0]).to be < 8
       end
 
       it 'scans comments inside an open HTML block in linear time' do
         block = Array.new(50) { |i| "line #{i} <!-- c -->\n" }.join
-        times = [40, 160].map do |count|
-          content = "<div>\n#{block * count}end\n"
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
-        end
+        times = [40, 160].map { |count| timed_transform("<div>\n#{block * count}end\n").first }
 
         expect(times[1] / times[0]).to be < 8
       end
 
       it 'scans an unclosed inline comment before many non-interrupting items in linear time' do
         block = "x <!-- open\n#{"10. x\n" * 100}"
-        times = [20, 80].map do |count|
-          content = block * count
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
-        end
+        times = [20, 80].map { |count| timed_transform(block * count).first }
 
         expect(times[1] / times[0]).to be < 8
       end
 
       it 'scans comments indented past list items in linear time' do
         block = " - item\n      <!-- c -->\n\n  p\n      <!-- d -->\n\n"
-        times = [2000, 8000].map do |count|
-          content = block * count
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
-        end
+        times = [2000, 8000].map { |count| timed_transform(block * count).first }
 
         expect(times[1] / times[0]).to be < 8
       end
 
       it 'scans closed multi-line comments in one paragraph in linear time' do
-        times = [2000, 8000].map do |count|
-          content = "text <!-- a\nb --> c\n" * count
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
-        end
+        times = [2000, 8000].map { |count| timed_transform("text <!-- a\nb --> c\n" * count).first }
 
         expect(times[1] / times[0]).to be < 8
       end
@@ -579,52 +544,27 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
       it 'scans closed multi-line comments in one list item in linear time' do
         times = [2000, 8000].map do |count|
           middle = "  b --> c\n  text <!-- a\n"
-          content = "- text <!-- a\n#{middle * (count - 1)}  b --> c\n"
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
+          timed_transform("- text <!-- a\n#{middle * (count - 1)}  b --> c\n").first
         end
 
         expect(times[1] / times[0]).to be < 8
       end
 
       it 'scans unclosed comments whose closer is far away in linear time' do
-        times = [32_000, 128_000].map do |count|
-          prefix = "text <!-- a\n\n" * count
-          content = "#{prefix}end -->\n"
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
-        end
+        times = [32_000, 128_000].map { |count| timed_transform("#{"text <!-- a\n\n" * count}end -->\n").first }
 
         expect(times[1] / times[0]).to be < 5
       end
 
       it 'scans a line of nested list markers after an unclosed quoted comment in linear time' do
-        times = [4000, 16_000].map do |count|
-          content = "> x <!-- a\n#{'* ' * count}x\nb --> c\n"
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
-        end
+        times = [4000, 16_000].map { |count| timed_transform("> x <!-- a\n#{'* ' * count}x\nb --> c\n").first }
 
         expect(times[1] / times[0]).to be < 8
       end
 
       it 'scans closed multi-line comments in the items of one list in linear time' do
         times = [2000, 8000].map do |count|
-          content = "- x\n  y <!-- a\n  b --> c\n  <!-- d\n  e -->\n" * count
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
+          timed_transform("- x\n  y <!-- a\n  b --> c\n  <!-- d\n  e -->\n" * count).first
         end
 
         expect(times[1] / times[0]).to be < 8
@@ -632,12 +572,7 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
       it 'scans closed multi-line comments in one type 6 HTML block in linear time' do
         times = [2000, 8000].map do |count|
-          content = "<p>\n#{"text <!-- a\nb --> c\n" * count}</p>\n"
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
+          timed_transform("<p>\n#{"text <!-- a\nb --> c\n" * count}</p>\n").first
         end
 
         expect(times[1] / times[0]).to be < 8
@@ -645,12 +580,7 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
 
       it 'scans comments on lines of their own in one list without empty lines in linear time' do
         times = [4000, 16_000].map do |count|
-          content = "- x\n\n#{"  - y\n    <!-- a\n    b -->\n" * count}"
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
+          timed_transform("- x\n\n#{"  - y\n    <!-- a\n    b -->\n" * count}").first
         end
 
         expect(times[1] / times[0]).to be < 8
@@ -670,28 +600,14 @@ RSpec.describe LlmDocsBuilder::Transformers::ContentCleanupTransformer do
         'a tag named in a text line' => ["Use pre.\n\n- x <!-- a\n  b -->", "Use the <pre> tag.\n\n- x <!-- a\n  b -->"]
       }.each do |name, comments|
         it "does not read the page before a paragraph for its comment after #{name}" do
-          times = comments.map do |comment|
-            content = "#{comment}\n\n#{marker_lines}\n" * 3
-            Array.new(3) do
-              started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-              transformer.transform(content, remove_comments: true)
-              Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-            end.min
-          end
+          times = comments.map { |comment| timed_transform("#{comment}\n\n#{marker_lines}\n" * 3).first }
 
           expect(times[1] / times[0]).to be < 8
         end
       end
 
       it 'scans many tags named on one line before a comment in linear time' do
-        times = [32_000, 128_000].map do |count|
-          content = "#{'x <pre> ' * count}\n\ny <!-- a\nb --> c\n"
-          Array.new(3) do
-            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            transformer.transform(content, remove_comments: true)
-            Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-          end.min
-        end
+        times = [32_000, 128_000].map { |count| timed_transform("#{'x <pre> ' * count}\n\ny <!-- a\nb --> c\n").first }
 
         expect(times[1] / times[0]).to be < 8
       end
