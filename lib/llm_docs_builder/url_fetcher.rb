@@ -36,8 +36,9 @@ module LlmDocsBuilder
     # @param redirect_count [Integer] current redirect depth (internal use)
     # @return [String] response body, tagged with the charset the response declares, or for HTML
     #   its meta tags declare, when it is known
-    # @raise [Errors::GenerationError] on invalid URLs, network failures or redirect loops;
-    #   with validate_encoding, also on a body that cannot be decoded with its declared charset
+    # @raise [Errors::GenerationError] on invalid URLs, network failures, redirect loops or a
+    #   success response without a body; with validate_encoding, also on a body that cannot be
+    #   decoded with its declared charset
     def fetch(url_string, redirect_count = 0)
       if redirect_count >= MAX_REDIRECTS
         raise(
@@ -182,26 +183,41 @@ module LlmDocsBuilder
     #
     # @param response [Net::HTTPSuccess] successful response
     # @param url_string [String] URL the body was fetched from
-    # @return [String, nil] body, tagged with the declared encoding when its name is known
-    # @raise [Errors::GenerationError] when validate_encoding is set and the body cannot be
-    #   decoded with its declared charset, or is not valid UTF-8 and no usable charset is declared
+    # @return [String] body, tagged with the declared encoding when its name is known
+    # @raise [Errors::GenerationError] when the response has no body, or when validate_encoding
+    #   is set and the body cannot be decoded with its declared charset, or is not valid UTF-8
+    #   and no usable charset is declared
     def body_with_declared_encoding(response, url_string)
       body = response.body
+      if body.nil?
+        raise(
+          Errors::GenerationError,
+          "Response from #{url_string} has no body"
+        )
+      end
+
       charset = declared_charset(response)
-      charset ||= meta_charset(response, body)
+      encoding = charset ? usable_encoding(charset) : nil
 
-      if charset
-        encoding = usable_encoding(charset)
-        if encoding
-          body.force_encoding(encoding)
-          return body unless @validate_encoding
-          return body if decodable?(body)
+      unless encoding
+        # a declared but unusable header charset must not change how a body that reads as
+        # UTF-8 decodes; the meta charset is tried only when the UTF-8 fallback cannot take it
+        meta = meta_charset(response, body) if charset.nil? || !utf8_body?(body)
+        meta_encoding = meta ? usable_encoding(meta) : nil
+        # the header charset names the cause when both are declared and neither is usable
+        charset = meta if meta_encoding || charset.nil?
+        encoding = meta_encoding
+      end
 
-          raise(
-            Errors::GenerationError,
-            "Content from #{url_string} is not valid #{charset}"
-          )
-        end
+      if encoding
+        body.force_encoding(encoding)
+        return body unless @validate_encoding
+        return body if decodable?(body)
+
+        raise(
+          Errors::GenerationError,
+          "Content from #{url_string} is not valid #{charset}"
+        )
       end
 
       return body unless @validate_encoding
@@ -210,17 +226,33 @@ module LlmDocsBuilder
       validate_untagged_body(body, charset, url_string)
     end
 
-    # Read the charset the Content-Type header declares; RFC 9110 parameter names are
-    # case-insensitive and Net::HTTPHeader#type_params keeps their case
+    # Read the charset the Content-Type header declares; RFC 9110 parameter names are case-insensitive, a
+    # parameter without "=" declares an empty charset and a repeated parameter keeps its last value
     #
     # @param response [Net::HTTPSuccess] successful response
     # @return [String, nil] declared charset name, nil when the header declares none
     def declared_charset(response)
-      charset = response.type_params.find { |name, _| name.casecmp?('charset') }&.last
+      # Net::HTTP's own type_params raises NoMethodError for a parameter without "=", so the
+      # header is split here
+      params = response['content-type'].to_s.split(';')
+      params.shift
+      charset = params.map { |param| param.partition('=') }
+                      .reverse
+                      .find { |name, _, _| name.strip.casecmp?('charset') }
+                      &.last
+                      &.strip
       # RFC 9110 allows a quoted-string parameter value and Net::HTTP keeps its quotes
       return charset unless charset&.start_with?('"') && charset.end_with?('"') && charset.length > 1
 
       charset[1..-2]
+    end
+
+    # Whether the BINARY body reads as valid UTF-8, the fallback the pipeline applies to it
+    #
+    # @param body [String] response body, BINARY
+    # @return [Boolean] true when the body is valid UTF-8
+    def utf8_body?(body)
+      body.dup.force_encoding(Encoding::UTF_8).valid_encoding?
     end
 
     # The pipeline reads an untagged body as UTF-8; fail here, where the URL is known
@@ -231,7 +263,7 @@ module LlmDocsBuilder
     # @return [String] the body when it is valid UTF-8
     # @raise [Errors::GenerationError] when the body is not valid UTF-8
     def validate_untagged_body(body, charset, url_string)
-      return body if body.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+      return body if utf8_body?(body)
 
       if charset.nil?
         raise(
@@ -283,9 +315,12 @@ module LlmDocsBuilder
     # convert it (dummy encodings like UTF-7 and converter-less ones like Windows-1258 cannot decode content)
     #
     # @param charset [String] charset name declared by the response or its meta tags
-    # @return [Encoding, nil] the encoding, nil when the name is unknown, dummy or unconvertible
+    # @return [Encoding, nil] the encoding, nil when the name is unknown, names no encoding
+    #   (`internal`), is dummy or has no UTF-8 converter
     def usable_encoding(charset)
       encoding = Encoding.find(charset)
+      # Encoding.find returns nil for the special name "internal"
+      return nil unless encoding
       return nil if encoding.dummy?
       return encoding if encoding == Encoding::UTF_8 # the decode target, needs no converter
 
