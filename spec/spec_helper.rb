@@ -22,13 +22,15 @@ end
 
 require 'bundler/setup'
 require 'llm_docs_builder'
-require 'simplecov'
 require 'tempfile'
 require 'tmpdir'
 require 'open3'
 require 'fileutils'
 
-unless ENV['SIMPLECOV'] == 'false'
+# Coverage runs only on Ruby 4.1. The Gemfile does not install SimpleCov on other versions
+if RUBY_ENGINE == 'ruby' && RUBY_VERSION.start_with?('4.1.') && ENV['SIMPLECOV'] != 'false'
+  require 'simplecov'
+
   SimpleCov.start do
     skip '/spec/'
     enable_coverage :branch
