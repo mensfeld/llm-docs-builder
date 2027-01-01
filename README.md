@@ -120,6 +120,8 @@ llm-docs-builder compare \
 llm-docs-builder generate --config llm-docs-builder.yml
 ```
 
+Each entry's title is the page's front matter `title`, else its first `# ` heading, else its formatted file name. Its description is the front matter `description`, else the first paragraph after the title, on one line and at most 200 characters. Front matter must be a YAML mapping between two `---` lines at the start of the file; a TOML (`+++`) block is skipped but not read.
+
 ## Configuration
 
 ```yaml
@@ -360,6 +362,8 @@ Documents are automatically organized into multiple sections based on priority, 
 - **Examples** (priority 4-5): Tutorials and example files
 - **Optional** (priority 6-7): Advanced topics and reference documentation
 
+Entry titles and descriptions come from each page's front matter or content, as described under "Generate llms.txt".
+
 **Example output:**
 ```markdown
 # My Project
@@ -368,7 +372,7 @@ Documents are automatically organized into multiple sections based on priority, 
 
 ## Documentation
 
-- [README](README.md): Main documentation
+- [My Project](README.md): Project description
 - [Getting Started](getting-started.md): Quick start guide
 - [Configuration](configuration.md): Configuration options
 - [API](api.md): Public API

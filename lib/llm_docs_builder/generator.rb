@@ -84,7 +84,8 @@ module LlmDocsBuilder
 
     # Extracts metadata from a documentation file
     #
-    # Analyzes file content to extract title, description, priority, and optional metadata
+    # Analyzes file content to extract title, description, priority, and optional metadata.
+    # A front matter `title` or `description` wins over the extracted one.
     #
     # @param file_path [String] path to file to analyze
     # @return [Hash] file metadata with :path, :title, :description, :priority, :tokens, :updated
@@ -97,11 +98,18 @@ module LlmDocsBuilder
                       end
 
       content = File.read(file_path)
+      frontmatter = Frontmatter.new(content)
+      title = frontmatter.title || extract_title(frontmatter.body, file_path)
+      description = if frontmatter.description
+                      format_description(frontmatter.description)
+                    else
+                      extract_description(frontmatter.body)
+                    end
 
       metadata = {
         path: relative_path,
-        title: extract_title(content, file_path),
-        description: extract_description(content),
+        title: title,
+        description: description,
         priority: calculate_priority(file_path)
       }
 
@@ -131,7 +139,7 @@ module LlmDocsBuilder
     #
     # Prefers first H1 header, falls back to formatted filename
     #
-    # @param content [String] file content
+    # @param content [String] file content without front matter
     # @param file_path [String] path to file
     # @return [String] extracted or generated title
     def extract_title(content, file_path)
@@ -149,7 +157,7 @@ module LlmDocsBuilder
     # Takes first paragraph after title as a single line, truncated to MAX_DESCRIPTION_LENGTH characters.
     # A Markdown link or image that would be cut by the limit is dropped entirely.
     #
-    # @param content [String] file content
+    # @param content [String] file content without front matter
     # @return [String] extracted description
     def extract_description(content)
       lines = content.lines
@@ -160,7 +168,17 @@ module LlmDocsBuilder
       # Get first paragraph
       first_paragraph = description_lines.take_while { |line| !line.strip.empty? }
 
-      description = first_paragraph.join(' ').gsub(/\s+/, ' ').strip
+      format_description(first_paragraph.join(' '))
+    end
+
+    # Squishes text to a single line and applies the description limit
+    #
+    # A Markdown link or image that would be cut by the limit is dropped entirely.
+    #
+    # @param text [String] description text
+    # @return [String] description of at most MAX_DESCRIPTION_LENGTH characters
+    def format_description(text)
+      description = text.gsub(/\s+/, ' ').strip
       return description if description.length <= MAX_DESCRIPTION_LENGTH
 
       cut_link = link_spans(description).find do |span|
