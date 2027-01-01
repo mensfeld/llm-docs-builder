@@ -18,9 +18,6 @@ module LlmDocsBuilder
       # List item marker: a bullet, or an ordinal followed by `.` or `)`
       LIST_MARKER_PATTERN = /[-+*]|\d{1,9}[.)]/
 
-      # Line that starts a list item
-      LIST_ITEM_PATTERN = /\A {0,3}#{LIST_MARKER_PATTERN}(?:[ \t]|\s*\z)/
-
       # Opening sequence of an ATX heading
       ATX_HEADING_MARKER_PATTERN = /\#{1,6}(?=[ \t\r\n]|\z)/
 
@@ -83,6 +80,21 @@ module LlmDocsBuilder
 
       # Run of one thematic break character, spaces or tabs between, that may not reach the line end
       THEMATIC_BREAK_RUN_PATTERN = /(?:\*[ \t]*)++|(?:_[ \t]*)++|(?:-[ \t]*)++/
+
+      # Line that could open a list item or an HTML block, before the exact checks
+      ITEM_HTML_GUARD_PATTERN = /\A {0,3}[-+*0-9<]/
+
+      # List item line: indent, marker and the spaces after it, with the text column only when text follows
+      ITEM_PUSH_PATTERN = /\A( {0,3})(#{LIST_MARKER_PATTERN})(?:([ \t]+)(?=\S)|(?=\s*\z))/
+
+      # A blocked stretch that nothing on the page ends
+      BLOCKED_NEVER_PATTERN = /(?!)/
+
+      # The line that ends a blocked HTML comment
+      BLOCKED_COMMENT_END_PATTERN = /-->/
+
+      # The blank line that ends a type 6 or 7 HTML block
+      BLOCKED_BLANK_LINE_PATTERN = /\A[ \t]*(?:\r?\n|\z)/
 
       # Setext heading underline: a run of `=` or of `-` to the line end
       SETEXT_UNDERLINE_PATTERN = /(?:=+|-+)[ \t]*(?=\r?\n|\z)/
@@ -1214,7 +1226,7 @@ module LlmDocsBuilder
         end
       end
 
-      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_MARKER_PATTERN, :LIST_ITEM_PATTERN,
+      private_constant :FENCE_OPENING_PATTERN, :BLOCKQUOTE_PREFIX_PATTERN, :LIST_MARKER_PATTERN,
         :ATX_HEADING_MARKER_PATTERN, :ATX_HEADING_PATTERN, :CODE_PLACEHOLDER_PATTERN, :CODE_BLOCK_PLACEHOLDER_PATTERN,
         :CODE_BLOCK_LINE_PATTERN, :INLINE_CODE_PLACEHOLDER_PATTERN, :INLINE_CODE_PATTERN,
         :COMMENT_OR_BACKTICK_PATTERN, :BACKTICK_PATTERN, :BACKTICK_BYTE, :HTML_BLOCK_TAGS,
@@ -1226,7 +1238,9 @@ module LlmDocsBuilder
         :QUOTED_TEXT_RUN_PATTERN, :BLANK_LINE_PATTERN, :RAW_HTML_OPENER_PATTERN, :FAST_STOP_PATTERN,
         :FAST_STOP_LINE_PATTERN, :QUOTED_COMMENT_LINE_PATTERN, :ITEM_COMMENT_PATTERN, :HTML_BLOCK_CHUNK_PATTERN,
         :BLANK_OR_SPACES_LINE_PATTERN, :LINE_PREFIX_PATTERN, :LEADING_TAG_PATTERN, :LEADING_TAG_LINE_PATTERN,
-        :INDENTED_TEXT_PATTERN, :HtmlBlocks, :LineMatching, :CommentLimits, :BlockState
+        :INDENTED_TEXT_PATTERN, :ITEM_HTML_GUARD_PATTERN, :ITEM_PUSH_PATTERN, :BLOCKED_NEVER_PATTERN,
+        :BLOCKED_COMMENT_END_PATTERN, :BLOCKED_BLANK_LINE_PATTERN, :HtmlBlocks, :LineMatching,
+        :CommentLimits, :BlockState
 
       private
 
@@ -1316,10 +1330,21 @@ module LlmDocsBuilder
         yield(text.byteslice(start, scanner.pos - start))
       end
 
+      # Rescue state of {#replace_code_blocks} for one run of indented lines it may keep as text
+      Run = Struct.new(:text, :bodies, :col, :prefix, :depth, :end_offset, :comment, :passing, :blocked)
+      private_constant :Run
+
       # Replace fenced and indented code blocks
       #
       # Indented lines count as code only after a blank line and outside lists, where they would otherwise be
-      # paragraph or list item continuations. Code inside blockquotes is detected after the `>` markers.
+      # paragraph or list item continuations. On top of that scan, a run of indented lines that would become
+      # code is kept as text when it is the text of the innermost open list item: its first line is
+      # indented four columns or more but no more than three columns past the item's text, and the run
+      # is plain item text, a whole comment, or a comment whose closer comes later in the item or on a
+      # following line. A run that is not accepted becomes code, and a line the plain scan keeps as
+      # text never becomes code. Inside a blockquote the columns count after the `>` markers, and an
+      # item holds only the lines that carry its prefix. Only content holding a quote marker two or
+      # more columns in can hold such a run, so the rescue tracks nothing on pages without one.
       #
       # @param content [String] markdown content
       # @yieldparam code [String] code block lines without the final line break
@@ -1329,44 +1354,309 @@ module LlmDocsBuilder
         out = +''
         code = +''
         fence = nil
-        fence_depth = 0
-        depth = 0
+        fence_prefix = ''
+        fence_depth = depth = 0
         in_list = false
         prev_blank = true
+        items = []
+        rescuing = content.include?('  >')
+        run = Run.new(+'', [], 0, '', 0, 0, false, 0, nil)
+        was_code = false
+        offset = 0
+        pass_held = lambda do |line, body|
+          run.passing -= 1
+          out << line
+          in_list = in_list_after?(body, in_list, prev_blank, !body.match(ITEM_PUSH_PATTERN).nil?)
+          prev_blank = body.strip.empty?
+          was_code = false
+        end
 
         content.each_line do |line|
+          offset += line.bytesize if rescuing
           quote = line.start_with?('>', ' ') ? line[BLOCKQUOTE_PREFIX_PATTERN] : ''
           body = quote.empty? ? line : line.delete_prefix(quote)
           prev_blank ||= quote.count('>') > depth
           depth = quote.count('>')
           fence = nil if depth < fence_depth
 
+          popped = false
+          unless items.empty?
+            blank = body.strip.empty?
+            until items.empty? || !leaves_item?(line, blank, depth, items.last)
+              refused = run.bodies.empty? ? nil : settle_run(run, content, out, code, &replacement)
+              was_code = refused unless refused.nil?
+              items.pop
+              popped = true
+            end
+          end
+
+          if rescuing && run.passing.positive?
+            pass_held.call(line, body)
+            next
+          end
+
           if fence
             code << line
-            fence = nil if depth == fence_depth && closing_fence?(body, fence)
+            was_code = true
+            if depth == fence_depth && closing_fence?(body, fence)
+              run.blocked = BLOCKED_NEVER_PATTERN if rescuing && line_indent(body) > 3
+              fence = nil
+            elsif !fence_prefix.empty? && !body.strip.empty? && !line.start_with?(fence_prefix)
+              run.blocked = BLOCKED_NEVER_PATTERN
+            end
             prev_blank = true
             next
           end
 
-          if !in_list && (prev_blank || !code.empty?) && indented_code?(body)
-            code << line
+          if !in_list && (prev_blank || was_code) && indented_code?(body)
+            was_code = true
+            if !items.empty? && items.last[1] == depth
+              if run.bodies.empty?
+                run.col = items.last[2]
+                run.prefix = items.last[0]
+                run.depth = depth
+                run.comment = body.strip.start_with?('<!--')
+              end
+              run.text << line
+              run.bodies << body
+              run.end_offset = offset
+              closed = run.comment ? body.include?('-->') : run_block_end?(body, run.col)
+              items.pop if closed && settle_run(run, content, out, code, &replacement)
+            else
+              code << line
+            end
             next
+          end
+
+          if rescuing
+            refused = run.bodies.empty? ? nil : settle_run(run, content, out, code, &replacement)
+            items.pop if refused
+            if run.passing.positive?
+              pass_held.call(line, body)
+              next
+            end
+            guard = body.match?(ITEM_HTML_GUARD_PATTERN)
+            item = guard ? body.match(ITEM_PUSH_PATTERN) : nil
+            if run.blocked
+              run.blocked = nil if line.match?(run.blocked)
+              run.blocked = BLOCKED_NEVER_PATTERN if run.blocked && fence_opening(body)
+            elsif item.nil? && guard && body.match?(LEADING_TAG_PATTERN)
+              run.blocked = html_block_end(body)
+            end
+            if item && item[3] && item.end(3) <= 3 && !body.match?(THEMATIC_BREAK_PATTERN)
+              marker = item[2]
+              if run.blocked.nil? && (marker.match?(/\A[-+*]/) || marker.delete('.)').to_i == 1 || prev_blank || popped)
+                items.push([quote + (' ' * item.end(3)), depth, item.end(3), quote])
+              end
+              run.blocked = BLOCKED_NEVER_PATTERN if fence_opening(body.byteslice(item.end(3)..))
+            end
+          else
+            item = body.match?(ITEM_PUSH_PATTERN) || nil
           end
 
           if (fence = fence_opening(body))
             fence_depth = depth
-            in_list = in_list_after?(body, in_list, prev_blank)
+            fence_prefix = quote + body[/\A[ \t]*/] if rescuing
+            in_list = in_list_after?(body, in_list, prev_blank, !item.nil?)
             code << line
+            was_code = true
             next
           end
 
           out << replace_lines(code, &replacement) << line
-          code = +''
-          in_list = in_list_after?(body, in_list, prev_blank)
+          code.clear
+          in_list = in_list_after?(body, in_list, prev_blank, !item.nil?)
           prev_blank = body.strip.empty?
+          was_code = false
         end
 
+        items.pop if settle_run(run, content, out, code, &replacement)
         out << replace_lines(code, &replacement)
+      end
+
+      # End the collected run, accepting it as item text or handing it to the code buffer
+      #
+      # @param run [Run] the rescue state
+      # @param content [String] the markdown content
+      # @param out [String] the content built so far
+      # @param code [String] the collected code lines
+      # @yieldparam code [String] the collected code lines without the final line break
+      # @yieldreturn [String] replacement for the code block
+      # @return [Boolean, nil] true when refused and its item ended, false when accepted, nil with no run
+      def settle_run(run, content, out, code, &)
+        return if run.bodies.empty?
+
+        passed = run.blocked.nil? ? accept_run(run, content) : nil
+        if passed
+          out << replace_lines(code, &) << run.text
+          code.clear
+          run.passing = passed
+        else
+          code << run.text
+        end
+        run.text = +''
+        run.bodies = []
+        passed.nil?
+      end
+
+      # Check whether the collected run is item text, and how many lines after it the text carries
+      #
+      # @param run [Run] the rescue state
+      # @param content [String] the markdown content
+      # @return [Integer, nil] the lines to pass after the run, nil when the run is refused
+      def accept_run(run, content)
+        first = run.bodies.first
+        ind = line_indent(first)
+        return nil if ind < 4 || ind > run.col + 3
+
+        return comment_run(run, content) if first.strip.start_with?('<!--')
+
+        item_text_run?(run.bodies, run.col) ? 0 : nil
+      end
+
+      # Check whether the run is a comment, and how many lines after it its closer carries
+      #
+      # A comment whose closer is inside the run ends with it; an open one is accepted only when its
+      # closer comes before any other comment, on a following line that opens no fence, starts no
+      # quote and opens no comment of its own before the closer.
+      #
+      # @param run [Run] the rescue state
+      # @param content [String] the markdown content
+      # @return [Integer, nil] the lines to pass after the run, nil when there is none
+      def comment_run(run, content)
+        text = run.bodies.join
+        open = text.index('<!--')
+        close = text.index('-->', open + 4)
+        return comment_lines(content.byteslice(run.end_offset..), run.prefix, run.depth) unless close
+
+        nested = text.index('<!--', open + 4)
+        return nil if nested && nested < close
+
+        0
+      end
+
+      # Count the lines an open comment reaches, from just past its run
+      #
+      # A closer line that opens a new comment before closing this one is refused: the comment would
+      # then reach past that line and swallow text the scan has already kept.
+      #
+      # @param rest [String] the content after the run
+      # @param prefix [String] the prefix of the item holding the comment
+      # @param depth [Integer] the quote depth of the run
+      # @return [Integer, nil] the lines up to and including the closer, nil when there is none
+      def comment_lines(rest, prefix, depth)
+        count = 0
+        rest.each_line do |line|
+          quote = line.start_with?('>', ' ') ? line[BLOCKQUOTE_PREFIX_PATTERN] : ''
+          body = quote.empty? ? line : line.delete_prefix(quote)
+          close = body.index('-->')
+          if close
+            opener = body.index('<!--')
+            return nil if opener && opener < close
+
+            return quote.count('>') == depth && !fence_opening(body) ? count + 1 : nil
+          end
+          return nil if body.include?('<!--') || !quote.empty? || fence_opening(body)
+          return nil unless body.strip.empty? || line.start_with?(prefix)
+
+          count += 1
+        end
+        nil
+      end
+
+      # Check whether every line of the run is plain item text
+      #
+      # A line sits within the item's column plus three, or is deeper directly after a text line; no
+      # line starts a quote, a tag or a fence; no comment stays open and no backtick is left once the
+      # inline code spans are taken out.
+      #
+      # @param bodies [Array(String)] the run lines without their blockquote markers
+      # @param col [Integer] the item's text column
+      # @return [Boolean] true when the whole run is item text
+      def item_text_run?(bodies, col)
+        prev_text = true
+        bodies.each do |body|
+          text = body.strip
+          return false if text.empty? || text.start_with?('>', '<') || fence_opening(body)
+          return false if line_indent(body) > col + 3 && !(prev_text && body.match?(INDENTED_TEXT_PATTERN))
+
+          prev_text = body.match?(INDENTED_TEXT_PATTERN)
+        end
+        joined = bodies.join
+        return false if unclosed_comment?(joined)
+
+        !joined.gsub(INLINE_CODE_PATTERN, '').include?('`')
+      end
+
+      # Check whether every comment opener in the text has its closer after it
+      #
+      # @param text [String] the run text
+      # @return [Boolean] true when a comment opens and does not close
+      def unclosed_comment?(text)
+        pos = 0
+        while (open = text.byteindex('<!--', pos))
+          close = text.byteindex('-->', open + 4)
+          return true unless close
+
+          pos = close + 3
+        end
+        false
+      end
+
+      # Check whether a run line ends its block: a heading or a thematic break within the item
+      #
+      # @param body [String] the line without its blockquote markers
+      # @param col [Integer] the item's text column
+      # @return [Boolean] true when the line closes the run
+      def run_block_end?(body, col)
+        return false if line_indent(body) > col + 3
+
+        body.match?(/\A[ \t]*#{ATX_HEADING_MARKER_PATTERN}/) || body.match?(THEMATIC_BREAK_PATTERN)
+      end
+
+      # Check whether a line leaves the item holding the rescue state
+      #
+      # The item holds a line that carries its prefix, a tab-indented line when the item is unquoted,
+      # and a blank line at the item's depth whose markers match the item's.
+      #
+      # @param line [String] the markdown line
+      # @param blank [Boolean] whether the line is blank
+      # @param depth [Integer] the line's quote depth
+      # @param item [Array] the innermost open item
+      # @return [Boolean] true when the line is outside the item
+      def leaves_item?(line, blank, depth, item)
+        prefix, item_depth, _col, marker = item
+        return false if line.start_with?(prefix)
+        return false if line.start_with?("\t") && marker.empty?
+        return false if blank && depth == item_depth && line.start_with?(marker.rstrip)
+
+        true
+      end
+
+      # Columns a line is indented, counting a tab to the next multiple of four
+      #
+      # @param body [String] the line without its blockquote markers
+      # @return [Integer] the columns before its first text
+      def line_indent(body)
+        col = 0
+        body.each_char do |char|
+          break unless [' ', "\t"].include?(char)
+
+          col = (char == ' ' ? col + 1 : col + (4 - (col % 4)))
+        end
+        col
+      end
+
+      # The pattern that ends a blocked stretch opened by an HTML line
+      #
+      # @param body [String] the line without its blockquote markers
+      # @return [Regexp] the line that ends the stretch, never ending when there is none
+      def html_block_end(body)
+        return BLOCKED_COMMENT_END_PATTERN if body.include?('<!--') && !body.include?('-->')
+        return BLOCKED_NEVER_PATTERN if body.match?(HTML_TYPE1_PATTERN)
+        return BLOCKED_BLANK_LINE_PATTERN if body.match?(HTML_BLOCK_CHUNK_PATTERN) || body.match?(TYPE7_LINE_PATTERN)
+
+        BLOCKED_NEVER_PATTERN
       end
 
       # Fence of a line that opens a fenced code block
@@ -1407,9 +1697,10 @@ module LlmDocsBuilder
       # @param line [String] markdown line
       # @param in_list [Boolean] whether the previous line was inside a list
       # @param prev_blank [Boolean] whether the previous line was blank
+      # @param item [Boolean] whether the line matches {CodeBlocks::ITEM_PUSH_PATTERN}
       # @return [Boolean] true when the list continues after this line
-      def in_list_after?(line, in_list, prev_blank)
-        return true if line.match?(LIST_ITEM_PATTERN)
+      def in_list_after?(line, in_list, prev_blank, item)
+        return true if item
         return in_list if !in_list || line.strip.empty? || line.match?(/\A[ \t]/)
         return in_list unless prev_blank || line.match?(ATX_HEADING_PATTERN) || fence_opening(line)
 

@@ -31,9 +31,12 @@ Metrics/MethodLength:
     - 'lib/llm_docs_builder/helpers/squeeze_blank_lines_outside_fences.rb'
     - 'lib/llm_docs_builder/html_to_markdown/table_markup_renderer.rb'
     - 'lib/llm_docs_builder/html_to_markdown_converter.rb'
+    # The line scanner keeps its state in locals; splitting the loop further costs its hot path
+    - 'lib/llm_docs_builder/transformers/code_blocks.rb'
 
 Metrics/ModuleLength:
   Exclude:
+    # The transformer keeps each code check next to the scan it documents
     - 'lib/llm_docs_builder/transformers/code_blocks.rb'
 
 Metrics/AbcSize:
@@ -44,6 +47,8 @@ Metrics/AbcSize:
     - 'lib/llm_docs_builder/generator.rb'
     - 'lib/llm_docs_builder/html_to_markdown/table_markup_renderer.rb'
     - 'lib/llm_docs_builder/output_formatter.rb'
+    # The line scanner keeps its state in locals; splitting the loop further costs its hot path
+    - 'lib/llm_docs_builder/transformers/code_blocks.rb'
 
 Metrics/CyclomaticComplexity:
   Max: 15
@@ -53,6 +58,8 @@ Metrics/CyclomaticComplexity:
     - 'lib/llm_docs_builder/generator.rb'
     - 'lib/llm_docs_builder/html_to_markdown/table_markup_renderer.rb'
     - 'lib/llm_docs_builder/html_to_markdown_converter.rb'
+    # The line scanner keeps its state in locals; splitting the loop further costs its hot path
+    - 'lib/llm_docs_builder/transformers/code_blocks.rb'
 
 Metrics/PerceivedComplexity:
   Max: 15
@@ -62,6 +69,8 @@ Metrics/PerceivedComplexity:
     - 'lib/llm_docs_builder/generator.rb'
     - 'lib/llm_docs_builder/html_to_markdown/table_markup_renderer.rb'
     - 'lib/llm_docs_builder/html_to_markdown_converter.rb'
+    # The line scanner keeps its state in locals; splitting the loop further costs its hot path
+    - 'lib/llm_docs_builder/transformers/code_blocks.rb'
 
 Metrics/BlockLength:
   Exclude:
@@ -72,6 +81,8 @@ Metrics/BlockLength:
     - 'lib/llm_docs_builder/helpers/squeeze_blank_lines_outside_fences.rb'
     - 'lib/llm_docs_builder/html_to_markdown_converter.rb'
     - 'lib/llm_docs_builder/transformers/heading_transformer.rb'
+    # The line scanner keeps its state in locals; splitting the loop further costs its hot path
+    - 'lib/llm_docs_builder/transformers/code_blocks.rb'
 
 # The default hook keeps the argument name subclasses override and YARD documents
 Lint/UnusedMethodArgument:

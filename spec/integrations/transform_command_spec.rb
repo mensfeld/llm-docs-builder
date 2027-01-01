@@ -316,6 +316,367 @@ RSpec.describe 'transform command' do
     MD
   end
 
+  it 'removes a comment after a fenced block in a blockquote in a list item' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - a
+        > ```
+        > x
+        > ```
+          <!-- hidden
+
+          gone -->
+      Keep.
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("- a\n  > ```\n  > x\n  > ```\n\nKeep.\n")
+  end
+
+  it 'keeps nested list text and expands its links with base_url and remove_comments' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - Install
+          - On Linux
+
+              Run the [installer](setup.md) first. <!-- todo -->
+
+          - On macOS
+
+              - Use Homebrew
+    MD
+
+    File.write(config_file, <<~YAML)
+      remove_comments: true
+      base_url: https://mysite.com
+    YAML
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      - Install
+          - On Linux
+
+              Run the [installer](https://mysite.com/setup.md) first.
+
+          - On macOS
+
+              - Use Homebrew
+    MD
+  end
+
+  it 'keeps nested list text with remove_code_examples' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - Install
+          - On Linux
+
+              Run the [installer](setup.md) first. <!-- todo -->
+
+          - On macOS
+
+              - Use Homebrew
+    MD
+
+    File.write(config_file, <<~YAML)
+      remove_comments: false
+      remove_code_examples: true
+    YAML
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      - Install
+          - On Linux
+
+              Run the [installer](setup.md) first. <!-- todo -->
+
+          - On macOS
+
+              - Use Homebrew
+    MD
+  end
+
+  it 'keeps an indented line after a fenced block in a blockquote in a list item' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - a
+        > ```
+        > x
+        > ```
+          para text
+    MD
+
+    File.write(config_file, "remove_code_examples: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("- a\n\n    para text\n")
+  end
+
+  it 'keeps a comment in indented code in a blockquote in a list item' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - a
+
+        > note
+        >
+        >     html <!-- keep me -->
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("- a\n\n  > note\n  >\n  >     html <!-- keep me -->\n")
+  end
+
+  it 'keeps a comment in indented code after a blockquote indented less than the item text' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - a
+
+       > quote
+
+          code <!-- keep me -->
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("- a\n\n > quote\n\n    code <!-- keep me -->\n")
+  end
+
+  it 'removes a comment after a fence in a blockquote in a list item in a blockquote' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      > - a
+      >   > ```
+      >   > x
+      >   > ```
+      >     <!-- hidden -->
+      > e
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("> - a\n>   > ```\n>   > x\n>   > ```\n>\n> e\n")
+  end
+
+  it 'keeps the line after a fence in a blockquote in a list item in a blockquote' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      > - a
+      >   > ```
+      >   > x
+      >   > ```
+      >     para
+      > e
+    MD
+
+    File.write(config_file, "remove_code_examples: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("> - a\n\n>     para\n> e\n")
+  end
+
+  it 'keeps item text after a fence in a blockquote in a list item with remove_code_examples' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - Setup
+        > ```
+        > yaml
+        > ```
+      - Config
+          - Details
+
+              See the [guide](guide.md). <!-- todo -->
+    MD
+
+    File.write(config_file, <<~YAML)
+      remove_comments: false
+      remove_code_examples: true
+    YAML
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq(<<~MD)
+      - Setup
+
+      - Config
+          - Details
+
+              See the [guide](guide.md). <!-- todo -->
+    MD
+  end
+
+  it 'keeps the text after an unclosed comment in a list item after a quoted fence' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      - Step 1
+        > ```
+        > config
+        > ```
+          <!-- note
+
+          fix me -->
+
+      Important text stays.
+    MD
+
+    File.write(config_file, "remove_comments: true\n")
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expect(File.read(output_file)).to eq("- Step 1\n  > ```\n  > config\n  > ```\n\n\nImportant text stays.\n")
+  end
+
+  it 'keeps the text after a fence that follows a kept comment in a list item with remove_code_examples' do
+    input_file = File.join(temp_dir, 'test.md')
+    config_file = File.join(temp_dir, 'config.yml')
+    output_file = File.join(temp_dir, 'output.md')
+
+    File.write(input_file, <<~MD)
+      Step:
+
+      - Edit the config:
+
+        > Note: back it up.
+
+          <!-- TODO: screenshot -->
+      ```sh
+      make install
+      ```
+
+      Then restart.
+    MD
+
+    File.write(config_file, <<~YAML)
+      remove_comments: false
+      remove_code_examples: true
+    YAML
+
+    _stdout, _stderr, status = run_cli(
+      'transform',
+      '--docs', input_file,
+      '--output', output_file,
+      '--config', config_file
+    )
+
+    expect(status.success?).to be true
+    expected = <<~MD
+      Step:
+
+      - Edit the config:
+
+        > Note: back it up.
+
+          <!-- TODO: screenshot -->
+
+
+      Then restart.
+    MD
+
+    expect(File.read(output_file)).to eq(expected)
+  end
+
   it 'ends unclosed inline comments at HTML block and lazy blockquote ends' do
     input_file = File.join(temp_dir, 'test.md')
     config_file = File.join(temp_dir, 'config.yml')
